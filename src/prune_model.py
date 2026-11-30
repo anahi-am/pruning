@@ -19,7 +19,7 @@ DEFAULT_MODEL = "yolo26n.pt"
 DEFAULT_RATIO = 0.10
 DEFAULT_OUTPUT = "yolo26n_pruned.pt"
 DEFAULT_IMAGE_SIZE = 640
-UNTUNED_RATIO_WARNING_THRESHOLD = 0.05
+EFFECTIVE_REDUCTION_WARNING_THRESHOLD = 0.05
 
 
 def prune_yolo_model(
@@ -30,14 +30,6 @@ def prune_yolo_model(
     scoring: str = DEFAULT_SCORING,
     layer_ratios: str = DEFAULT_LAYER_RATIOS,
 ) -> YOLO:
-    if ratio > UNTUNED_RATIO_WARNING_THRESHOLD:
-        warnings.warn(
-            f"Pruning ratio {ratio:.2f} exceeds "
-            f"{UNTUNED_RATIO_WARNING_THRESHOLD:.2f}; untuned mAP may drop "
-            "substantially and fine tuning is recommended",
-            stacklevel=2,
-        )
-
     model = YOLO(model_path)
     detection_model = model.model
 
@@ -51,13 +43,27 @@ def prune_yolo_model(
         _report_dry_run(detection_model, graph, masks, ratio)
         return model
 
+    before = sum(p.numel() for p in detection_model.parameters())
     apply_masks(detection_model, masks, graph)
+    after = sum(p.numel() for p in detection_model.parameters())
+    _warn_if_large_reduction(before, after)
     _validate_forward(detection_model)
 
     model.save(output_path)
     print(f"Pruned model saved to {output_path}")
 
     return YOLO(output_path)
+
+
+def _warn_if_large_reduction(before: int, after: int) -> None:
+    reduction = (before - after) / before
+    if reduction > EFFECTIVE_REDUCTION_WARNING_THRESHOLD:
+        warnings.warn(
+            f"Effective parameter reduction {reduction:.1%} exceeds "
+            f"{EFFECTIVE_REDUCTION_WARNING_THRESHOLD:.0%}; untuned mAP may drop "
+            "substantially and fine tuning is recommended",
+            stacklevel=2,
+        )
 
 
 def _validate_forward(detection_model: nn.Module) -> None:
@@ -101,6 +107,7 @@ def _report_dry_run(
         raise SystemExit(1) from exc
 
     after = sum(p.numel() for p in trial.parameters())
+    _warn_if_large_reduction(before, after)
     reduction = 100.0 * (before - after) / before
     print(f"Params: {before:,} -> {after:,} ({reduction:.2f}% reduction)")
     print("Dry run passed: masks are structurally consistent")

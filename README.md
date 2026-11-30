@@ -75,6 +75,10 @@ especially 0.10. It prunes fewer parameters because it protects early layers:
 at 0.10 it removes about 124k parameters (4.8%) versus about 240k (9.3%) for
 `uniform`.
 
+The pipeline warns when effective parameter reduction exceeds 5%, not when the
+nominal ratio does. This keeps the warning on uniform 0.10 but avoids warning
+on the default depth 0.10 run.
+
 ## Project Structure
 
 ```

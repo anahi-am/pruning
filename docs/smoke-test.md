@@ -6,7 +6,15 @@ The smoke test ran end-to-end (5 epochs, val2017 used as both train and val) and
 
 However, the run did **not** train the pruned model. `YOLO.train()` rebuilds the network from `model.yaml`, which still describes the original architecture, so it reconstructed the unpruned 2,572,280-parameter network and transferred only 572/708 tensors. The fine-tuned artifact was therefore the original architecture with 136 randomly initialized layers, which is why mAP stayed near zero.
 
-The HuggingFace artifact itself is correct: it is byte-identical to the local file (sha256 `70dc0ac4…`), loads at 2,180,062 fused parameters, and scores mAP50 0.0039 on coco8. The upload is not the problem.
+The HuggingFace artifact used for the original smoke test was correct: it is byte-identical to the local file (sha256 `70dc0ac4…`), loads at 2,180,062 fused parameters, and scores mAP50 0.0039 on coco8. The upload was not the problem.
+
+## Current artifact
+
+Both fine-tuning scripts now pull the depth + L1 artifact at ratio 0.10. It has 2,447,937 unfused parameters (2,294,859 fused), scores mAP50 0.4529 on coco8, and is byte-identical to the local file (sha256 `d695068c…`). The smoke test results below were collected with the earlier uniform artifact, so rerun the Colab smoke test with the current artifact before the Kaggle run.
+
+## Colab sync
+
+There is no tracked `.ipynb`; `src/fine_tuning_smoke.py` is the source of truth. Before rerunning, replace the Colab notebook cells with the current file. The current file uses `DetectionTrainer` and assigns `trainer.model = model.model`; it does not call `model.train(...)`. Its output path is `/content/yolo26n_pruned_smoke_finetuned.pt`.
 
 More epochs will not help until the rebuild is bypassed.
 
@@ -40,7 +48,7 @@ self.trainer.model = self.trainer.get_model(weights=self.model, cfg=self.model.y
 
 Evidence:
 
-- pruned module: 2,332,312 parameters
+- pruned module: 2,332,312 parameters (uniform artifact used in the original run)
 - rebuilt from `model.yaml`: 2,572,280 parameters
 - `Transferred 572/708 items from pretrained weights`
 
@@ -54,21 +62,21 @@ trainer.model = model.model
 trainer.train()
 ```
 
-Verified at setup: the trainer keeps a `DetectionModel` with 2,332,312 parameters.
+Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel` with 2,332,312 parameters.
 
 ## Progress
 
 - Step 1 (trainer bypass) implemented in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
 - Step 2 (parameter-count guard) implemented: both scripts assert the trainer kept the loaded pruned model.
-- Step 3 (1-epoch coco8 check) passed on CPU: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters.
+- Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters. The current depth artifact has 2,447,937 unfused parameters and still needs a Colab smoke run.
 - Steps 4-7 still require the Colab/Kaggle GPU runs.
 - Note: pretrained Ultralytics checkpoints load with `requires_grad=False` (`yolo26n.pt` is 0/366); the scripts now call `requires_grad_(True)` before training to avoid the trainer re-enabling every layer with a warning.
 
 ## Plan
 
 1. Replace `model.train(...)` with the `DetectionTrainer` bypass in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
-2. Add an assertion that the trainer model has the expected parameter count (2,332,312 unfused) so a future yaml rebuild fails fast.
-3. Verify end-to-end with a 1-epoch coco8 run: confirm the parameter count stays 2,332,312 and the `Transferred 572/708` message no longer appears.
+2. Add an assertion that the trainer model matches the loaded checkpoint parameter count so a future yaml rebuild fails fast (implemented dynamically).
+3. Verify end-to-end with a 1-epoch coco8 run on the current depth artifact: confirm the parameter count stays 2,447,937 and the `Transferred` mismatch no longer appears.
 4. Re-run the smoke test (5 epochs, val2017) and confirm the pruned model trains, then record the new curve.
 5. Set `optimizer` explicitly (e.g. `AdamW`) so `lr0`/`lrf` are honored instead of auto-selection.
 6. Once the smoke test validates the pruned model, run the full Kaggle fine-tune. Expect more than 10 epochs given the 10% pruning starting point.

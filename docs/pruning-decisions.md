@@ -35,7 +35,7 @@ produced by the SPPF bug.
 
 With fine-tuning as a mandatory post-step, the relevant criterion is not untuned mAP, but whether the pruned model retains enough structure to recover during training. At ratio=0.10 the model is damaged but structurally intact — loss decreases and mAP recovers during fine-tuning. At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
 
-`DEFAULT_RATIO` was set to 0.10. `DEFAULT_LAYER_RATIOS` was later set to `depth` after the layer-ratio A/B below. A warning is emitted for any ratio above 0.05 indicating that fine-tuning is required. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
+`DEFAULT_RATIO` was set to 0.10. `DEFAULT_LAYER_RATIOS` was later set to `depth` after the layer-ratio A/B below. A warning is emitted when effective parameter reduction exceeds 5%, indicating that fine-tuning is recommended. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
 
 ## Scoring methods
 
@@ -101,3 +101,24 @@ larger than the extra parameters kept.
 Decision: set `DEFAULT_LAYER_RATIOS = "depth"`. `uniform` stays available via
 `--layer-ratios uniform`. coco8 is tiny and one epoch is a weak fine-tune, so
 this is a directional result, not a final benchmark.
+
+## Warning threshold
+
+The original 0.05 threshold was a nominal ratio calibrated on uniform pruning.
+`depth` changes the mapping between nominal ratio and capacity removed, so the
+warning now uses effective parameter reduction instead. The threshold is 5%
+effective reduction.
+
+Depth sweep on coco8 with L1 scoring (untuned):
+
+| ratio | params    | reduction | untuned mAP50 |
+|-------|-----------|-----------|---------------|
+| 0.10  | 2,447,937 | 4.8%      | 0.4529        |
+| 0.15  | 2,391,142 | 7.0%      | 0.3315        |
+| 0.20  | 2,335,597 | 9.2%      | 0.1233        |
+| 0.25  | 2,280,443 | 11.3%     | 0.0519        |
+| 0.30  | 2,228,836 | 13.4%     | 0.0325        |
+
+The 5% threshold preserves the old uniform behavior (0.05 uniform = 4.96%, no
+warning; 0.10 uniform = 9.3%, warning) and avoids warning on the default depth
+0.10 run (4.8%).
