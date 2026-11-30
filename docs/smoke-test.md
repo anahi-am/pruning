@@ -2,7 +2,10 @@
 
 ## Summary
 
-The smoke test ran end-to-end (5 epochs, val2017 used as both train and val) and the training loop is healthy: losses decreased and mAP50 rose monotonically every epoch.
+This report includes the earlier uniform-artifact failure. The current 0.15
+smoke result is in “0.15 smoke result” below.
+
+The original smoke test ran end-to-end (5 epochs, val2017 used as both train and val) and the training loop is healthy: losses decreased and mAP50 rose monotonically every epoch.
 
 However, the run did **not** train the pruned model. `YOLO.train()` rebuilds the network from `model.yaml`, which still describes the original architecture, so it reconstructed the unpruned 2,572,280-parameter network and transferred only 572/708 tensors. The fine-tuned artifact was therefore the original architecture with 136 randomly initialized layers, which is why mAP stayed near zero.
 
@@ -10,7 +13,25 @@ The HuggingFace artifact used for the original smoke test was correct: it is byt
 
 ## Current artifact
 
-Both fine-tuning scripts now pull the depth + L1 artifact at ratio 0.15. It keeps the same filename, `yolo26n_pruned.pt`, and has 2,391,142 unfused parameters (2,242,841 fused). It scores mAP50 0.3315 on coco8 and is byte-identical to the local file (sha256 `d823c7b5…`, HF commit `f2deafe`). The smoke test results below were collected with the earlier uniform artifact, so rerun the Colab smoke test with the current artifact before the Kaggle run. The previous depth 0.10 artifact had 2,447,937 unfused parameters.
+Both fine-tuning scripts now pull the depth + L1 artifact at ratio 0.15. It keeps the same filename, `yolo26n_pruned.pt`, and has 2,391,142 unfused parameters (2,242,841 fused) at 5.2 GFLOPs. It scores mAP50 0.3315 on coco8 and is byte-identical to the local file (sha256 `d823c7b5…`, HF commit `f2deafe`). The smoke test results below were collected with the earlier uniform artifact; the current 0.15 smoke result is in the next section. The previous depth 0.10 artifact had 2,447,937 unfused parameters.
+
+## 0.15 smoke result
+
+Config: 5 epochs, val2017 as both train and val, Tesla T4, Ultralytics 8.4.223.
+The loaded checkpoint reported 2,242,841 fused parameters, so the 0.15 artifact
+was the one trained. The final saved model still reported 2,242,841 fused
+parameters, confirming the `DetectionTrainer` bypass kept the pruned
+architecture.
+
+| Artifact   | fused params | GFLOPs | P     | R     | mAP50  | mAP50-95 |
+|------------|--------------|--------|-------|-------|--------|----------|
+| depth 0.10 | 2,294,859    | 5.3    | 0.667 | 0.524 | 0.568  | 0.398    |
+| depth 0.15 | 2,242,841    | 5.2    | 0.672 | 0.507 | 0.5567 | 0.3850   |
+
+The difference is noise-level: mAP50 is 0.0113 lower and mAP50-95 is 0.0130
+lower, from a single 5-epoch train=val run with no seed. The 0.15 artifact is
+healthy and trains end-to-end. These are not generalization numbers; the full
+run uses held-out val2017.
 
 ## Colab sync
 
@@ -18,7 +39,7 @@ There is no tracked `.ipynb`; `src/fine_tuning_smoke.py` is the source of truth.
 
 More epochs will not help until the rebuild is bypassed.
 
-## Smoke test results
+## Historical smoke test results (uniform artifact, before bypass)
 
 Config: 5 epochs, 5,000 val2017 images as train and val, batch 16, imgsz 640, Tesla T4, ~10.5 minutes. Ultralytics selected `AdamW(lr=0.000119)` via `optimizer=auto` (the configured `lr0=0.001` was ignored).
 
@@ -68,19 +89,26 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 
 - Step 1 (trainer bypass) implemented in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
 - Step 2 (parameter-count guard) implemented: both scripts assert the trainer kept the loaded pruned model.
-- Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters. The current depth 0.15 artifact has 2,391,142 unfused parameters and still needs a Colab smoke run.
-- Steps 4-7 still require the Colab/Kaggle GPU runs.
+- Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters.
+- Step 4 (5-epoch val2017 smoke) passed on the 0.15 artifact: final mAP50 0.5567, mAP50-95 0.3850, fused 2,242,841; the bypass kept the pruned architecture.
+- Step 5 (optimizer) confirmed: `OPTIMIZER = "auto"`. The full run uses 16 epochs, `close_mosaic=4`, and `patience=7`.
+- Steps 6-7 (full Kaggle run and recording final numbers) remain.
 - Note: pretrained Ultralytics checkpoints load with `requires_grad=False` (`yolo26n.pt` is 0/366); the scripts now call `requires_grad_(True)` before training to avoid the trainer re-enabling every layer with a warning.
 
 ## Plan
 
-1. Replace `model.train(...)` with the `DetectionTrainer` bypass in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
-2. Add an assertion that the trainer model matches the loaded checkpoint parameter count so a future yaml rebuild fails fast (implemented dynamically).
-3. Verify end-to-end with a 1-epoch coco8 run on the current depth 0.15 artifact: confirm the parameter count stays 2,391,142 and the `Transferred` mismatch no longer appears.
-4. Re-run the smoke test (5 epochs, val2017) and confirm the pruned model trains, then record the new curve.
-5. Keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
-6. Once the smoke test validates the pruned model, run the full Kaggle fine-tune. It uses 16 epochs, `close_mosaic=4` (12 mosaic, 4 clean), and `patience=7`.
-7. Record final numbers in `docs/pruning-decisions.md`.
+1. Done: `DetectionTrainer` bypass in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
+2. Done: parameter-count guard so a future yaml rebuild fails fast.
+3. Done: 5-epoch val2017 smoke on the 0.15 artifact.
+4. Done: keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
+5. Next: run the full Kaggle fine-tune on 0.15 with 16 epochs, `close_mosaic=4` (12 mosaic, 4 clean), and `patience=7`.
+6. Next: record final numbers in `docs/pruning-decisions.md`.
+
+## Decision
+
+Run the full Kaggle fine-tune on the 0.15 artifact first, before adding C3k2
+hidden-channel pruning. This establishes a clean held-out baseline for the
+current pipeline. The run uses held-out val2017.
 
 ## Open questions
 

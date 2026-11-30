@@ -33,7 +33,20 @@ produced by the SPPF bug.
 
 ## Default history: 0.10 then 0.15
 
-With fine-tuning as a mandatory post-step, the relevant criterion is not untuned mAP, but whether the pruned model retains enough structure to recover during training. The pipeline originally used 0.10. `DEFAULT_RATIO` is now 0.15: with `depth` it removes 7.0% of parameters and keeps coco8 mAP50 at 0.3315 untuned. The 0.10 depth configuration remains the safer fallback (4.8%, mAP50 0.4529). At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
+The pipeline originally used 0.10. With depth allocation that removed 124,343 parameters (4.83%, 2,572,280 to 2,447,937) and left the model at 5.3 GFLOPs. That was too small to count as a meaningful compression result.
+
+`DEFAULT_RATIO` is now 0.15. Only the deep cap changed; `layer_ratios="depth"` and its protection of early layers are unchanged. At 0.15 the model removes 181,138 parameters (7.04%) and drops to 5.2 GFLOPs. The untuned coco8 mAP50 is 0.3315, so the model is damaged but structurally intact. Fine-tuning is mandatory.
+
+Current artifact, same filename `yolo26n_pruned.pt`:
+
+- unfused params: 2,391,142
+- fused params: 2,242,841
+- GFLOPs: 5.2
+- untuned coco8 mAP50: 0.3315
+- HF commit: f2deafe
+- sha256: d823c7b5cc2ff01c96a3f6f55339f0a782f0eb71b18ade2b8e6553840b2079c0
+
+The 0.10 depth configuration remains the safer fallback (4.83%, mAP50 0.4529). At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
 
 `DEFAULT_LAYER_RATIOS` remains `depth`. A warning is emitted when effective parameter reduction exceeds 5%; the default 0.15 run now triggers it, so fine-tuning is expected. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
 
@@ -127,3 +140,30 @@ intentional at 0.15 because the reduction is large enough to require fine-tuning
 Decision: set `DEFAULT_RATIO = 0.15` and regenerate the artifact at 0.15 under
 the existing `yolo26n_pruned.pt` filename. 0.10 remains available with
 `--ratio 0.10`.
+
+## C3k2 compression headroom
+
+The current pipeline prunes only outer boundary convolutions. C3k2 internals are
+untouched, and they are the largest remaining pool: 16.65% of total parameters,
+428,176 parameters across 13 Bottleneck hidden pairs. The PSABlock attention
+inside layer 22 adds 117,632 parameters (4.57%) but is excluded from the first
+implementation. The C3k2 outer `cv1`/`cv2` pair is 22.2% of total parameters and
+is partially touched by boundary pruning, but the hidden path is not.
+
+Stage A is pruning the Bottleneck hidden channels: `cv1` output and the matching
+`cv2` input. This path has no residual coupling, does not change the outer C3k2
+channel counts, and does not require extending the full dependency graph. It is
+the next structural step.
+
+Stage B is pruning the C3k2 residual, split, and concat channels. It requires
+submodule-level graph edges and coupling groups: Bottleneck residual masks,
+C3k2 `cv1` split alignment, final `cv2` concat alignment, nested C3k masks, and
+grouped-convolution validity. Stage B is deferred.
+
+## Next decision: establish the 0.15 held-out baseline first
+
+Run the full Kaggle fine-tune on the 0.15 artifact before adding more pruning
+variables. The run uses 16 epochs, `close_mosaic=4`, `patience=7`,
+`optimizer="auto"`, and held-out val2017. This establishes a clean baseline for
+the current pipeline. C3k2 Stage A should be evaluated against that baseline,
+not mixed into the first full run.
