@@ -46,15 +46,17 @@ RUN_NAME = "pruned_finetune"
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
 MODEL_FILENAME = "yolo26n_pruned.pt"
 
-EPOCHS = 10
+EPOCHS = 16
+CLOSE_MOSAIC = 4
 IMAGE_SIZE = 640
 BATCH = 16
 DEVICE = 0
 WORKERS = 2
 LR0 = 0.001
 LRF = 0.01
+OPTIMIZER = "auto"
 WARMUP_EPOCHS = 3
-PATIENCE = 10
+PATIENCE = 7
 AMP = True
 
 EXPECTED_CLASSES = 80
@@ -298,12 +300,14 @@ if __name__ == "__main__":
             "model": model_path,
             "data": str(COCO_YAML),
             "epochs": EPOCHS,
+            "close_mosaic": CLOSE_MOSAIC,
             "imgsz": IMAGE_SIZE,
             "batch": BATCH,
             "device": DEVICE,
             "workers": WORKERS,
             "lr0": LR0,
             "lrf": LRF,
+            "optimizer": OPTIMIZER,
             "warmup_epochs": WARMUP_EPOCHS,
             "patience": PATIENCE,
             "amp": AMP,

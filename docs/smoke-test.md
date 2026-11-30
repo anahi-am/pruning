@@ -78,8 +78,8 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 2. Add an assertion that the trainer model matches the loaded checkpoint parameter count so a future yaml rebuild fails fast (implemented dynamically).
 3. Verify end-to-end with a 1-epoch coco8 run on the current depth artifact: confirm the parameter count stays 2,447,937 and the `Transferred` mismatch no longer appears.
 4. Re-run the smoke test (5 epochs, val2017) and confirm the pruned model trains, then record the new curve.
-5. Set `optimizer` explicitly (e.g. `AdamW`) so `lr0`/`lrf` are honored instead of auto-selection.
-6. Once the smoke test validates the pruned model, run the full Kaggle fine-tune. Expect more than 10 epochs given the 10% pruning starting point.
+5. Keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
+6. Once the smoke test validates the pruned model, run the full Kaggle fine-tune. It uses 16 epochs, `close_mosaic=4` (12 mosaic, 4 clean), and `patience=7`.
 7. Record final numbers in `docs/pruning-decisions.md`.
 
 ## Open questions

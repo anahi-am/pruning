@@ -39,6 +39,7 @@ DEVICE = 0
 WORKERS = 2
 LR0 = 0.001
 LRF = 0.01
+OPTIMIZER = "auto"
 WARMUP_EPOCHS = 1
 PATIENCE = 5
 AMP = True
@@ -150,6 +151,7 @@ trainer = DetectionTrainer(
         "workers": WORKERS,
         "lr0": LR0,
         "lrf": LRF,
+        "optimizer": OPTIMIZER,
         "warmup_epochs": WARMUP_EPOCHS,
         "patience": PATIENCE,
         "amp": AMP,

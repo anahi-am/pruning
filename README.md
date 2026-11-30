@@ -154,7 +154,8 @@ Outputs:
 Notes:
 
 - `/kaggle/input` is read only. Ultralytics skips its label cache and rescans labels on each run
-- 10 epochs on full COCO can approach the 12 hour session limit. Lower `EPOCHS` or use a subset if needed
+- the full run uses 16 epochs with `close_mosaic=4` and `patience=7`
+- 16 epochs on full COCO is near the 12 hour limit on a T4 and a P100 may be slower. Lower `EPOCHS` or resume from `last.pt` if needed
 - if the label check fails, the dataset class IDs do not match the 80 class COCO order
 
 ## Tests
