@@ -31,11 +31,11 @@ produced by the SPPF bug.
 | 0.10  | 0.0004          | 0.0039          |
 | 0.30  | 0.0             | 0.0             |
 
-## Revised default: 0.10, fine-tuning assumed
+## Default history: 0.10 then 0.15
 
-With fine-tuning as a mandatory post-step, the relevant criterion is not untuned mAP, but whether the pruned model retains enough structure to recover during training. At ratio=0.10 the model is damaged but structurally intact — loss decreases and mAP recovers during fine-tuning. At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
+With fine-tuning as a mandatory post-step, the relevant criterion is not untuned mAP, but whether the pruned model retains enough structure to recover during training. The pipeline originally used 0.10. `DEFAULT_RATIO` is now 0.15: with `depth` it removes 7.0% of parameters and keeps coco8 mAP50 at 0.3315 untuned. The 0.10 depth configuration remains the safer fallback (4.8%, mAP50 0.4529). At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
 
-`DEFAULT_RATIO` was set to 0.10. `DEFAULT_LAYER_RATIOS` was later set to `depth` after the layer-ratio A/B below. A warning is emitted when effective parameter reduction exceeds 5%, indicating that fine-tuning is recommended. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
+`DEFAULT_LAYER_RATIOS` remains `depth`. A warning is emitted when effective parameter reduction exceeds 5%; the default 0.15 run now triggers it, so fine-tuning is expected. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
 
 ## Scoring methods
 
@@ -120,5 +120,10 @@ Depth sweep on coco8 with L1 scoring (untuned):
 | 0.30  | 2,228,836 | 13.4%     | 0.0325        |
 
 The 5% threshold preserves the old uniform behavior (0.05 uniform = 4.96%, no
-warning; 0.10 uniform = 9.3%, warning) and avoids warning on the default depth
-0.10 run (4.8%).
+warning; 0.10 uniform = 9.3%, warning). It does not exempt the current default:
+depth 0.15 = 7.0% and warns. Depth 0.10 = 4.8% does not warn. The warning is
+intentional at 0.15 because the reduction is large enough to require fine-tuning.
+
+Decision: set `DEFAULT_RATIO = 0.15` and regenerate the artifact at 0.15 under
+the existing `yolo26n_pruned.pt` filename. 0.10 remains available with
+`--ratio 0.10`.

@@ -14,10 +14,10 @@ uv add ultralytics torch torchvision
 ```python
 from src.prune_model import prune_yolo_model
 
-prune_yolo_model(model_path="yolo26n.pt", ratio=0.1, output_path="yolo26n_pruned.pt")
+prune_yolo_model(model_path="yolo26n.pt", ratio=0.15, output_path="yolo26n_pruned.pt")
 ```
 
-Defaults are `scoring="l1"` and `layer_ratios="depth"`.
+Defaults are `ratio=0.15`, `scoring="l1"`, and `layer_ratios="depth"`.
 
 ## Scoring
 
@@ -37,7 +37,7 @@ prune_yolo_model(..., scoring="bn_l1")
 ```
 
 ```bash
-python -m src.prune_model --ratio 0.1 --scoring bn_l1
+python -m src.prune_model --ratio 0.15 --scoring bn_l1
 ```
 
 On coco8 with uniform layer ratios at ratio 0.05, L1 beat BN gamma (untuned
@@ -58,7 +58,7 @@ prune_yolo_model(..., layer_ratios="uniform")
 ```
 
 ```bash
-python -m src.prune_model --ratio 0.1 --layer-ratios uniform
+python -m src.prune_model --ratio 0.15 --layer-ratios uniform
 ```
 
 On coco8 with L1 scoring:
@@ -69,15 +69,19 @@ On coco8 with L1 scoring:
 | 0.05  | depth        | 2,506,030 | 0.8419        | 0.8471        |
 | 0.10  | uniform      | 2,332,312 | 0.0039        | 0.0045        |
 | 0.10  | depth        | 2,447,937 | 0.4529        | 0.5087        |
+| 0.15  | depth        | 2,391,142 | 0.3315        | —             |
 
-`depth` is the default because it recovers far more accuracy at both ratios,
-especially 0.10. It prunes fewer parameters because it protects early layers:
-at 0.10 it removes about 124k parameters (4.8%) versus about 240k (9.3%) for
-`uniform`.
+`depth` is the default because it recovers far more accuracy at the same
+nominal ratio, especially at 0.10. It prunes fewer parameters because it
+protects early layers: at 0.10 it removes about 124k parameters (4.8%) versus
+about 240k (9.3%) for `uniform`. At the current default of 0.15 it removes
+about 181k parameters (7.0%, 2,572,280 to 2,391,142). The 0.15 row is the
+current artifact.
 
 The pipeline warns when effective parameter reduction exceeds 5%, not when the
-nominal ratio does. This keeps the warning on uniform 0.10 but avoids warning
-on the default depth 0.10 run.
+nominal ratio does. The default depth 0.15 run removes 7.0% and warns, so
+fine-tuning is expected. Depth 0.10 does not warn (4.8%); uniform 0.10 does
+(9.3%).
 
 ## Project Structure
 

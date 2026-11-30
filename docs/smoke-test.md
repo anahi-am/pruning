@@ -10,7 +10,7 @@ The HuggingFace artifact used for the original smoke test was correct: it is byt
 
 ## Current artifact
 
-Both fine-tuning scripts now pull the depth + L1 artifact at ratio 0.10. It has 2,447,937 unfused parameters (2,294,859 fused), scores mAP50 0.4529 on coco8, and is byte-identical to the local file (sha256 `d695068c…`). The smoke test results below were collected with the earlier uniform artifact, so rerun the Colab smoke test with the current artifact before the Kaggle run.
+Both fine-tuning scripts now pull the depth + L1 artifact at ratio 0.15. It keeps the same filename, `yolo26n_pruned.pt`, and has 2,391,142 unfused parameters (2,242,841 fused). It scores mAP50 0.3315 on coco8 and is byte-identical to the local file (sha256 `d823c7b5…`, HF commit `f2deafe`). The smoke test results below were collected with the earlier uniform artifact, so rerun the Colab smoke test with the current artifact before the Kaggle run. The previous depth 0.10 artifact had 2,447,937 unfused parameters.
 
 ## Colab sync
 
@@ -68,7 +68,7 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 
 - Step 1 (trainer bypass) implemented in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
 - Step 2 (parameter-count guard) implemented: both scripts assert the trainer kept the loaded pruned model.
-- Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters. The current depth artifact has 2,447,937 unfused parameters and still needs a Colab smoke run.
+- Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters. The current depth 0.15 artifact has 2,391,142 unfused parameters and still needs a Colab smoke run.
 - Steps 4-7 still require the Colab/Kaggle GPU runs.
 - Note: pretrained Ultralytics checkpoints load with `requires_grad=False` (`yolo26n.pt` is 0/366); the scripts now call `requires_grad_(True)` before training to avoid the trainer re-enabling every layer with a warning.
 
@@ -76,7 +76,7 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 
 1. Replace `model.train(...)` with the `DetectionTrainer` bypass in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
 2. Add an assertion that the trainer model matches the loaded checkpoint parameter count so a future yaml rebuild fails fast (implemented dynamically).
-3. Verify end-to-end with a 1-epoch coco8 run on the current depth artifact: confirm the parameter count stays 2,447,937 and the `Transferred` mismatch no longer appears.
+3. Verify end-to-end with a 1-epoch coco8 run on the current depth 0.15 artifact: confirm the parameter count stays 2,391,142 and the `Transferred` mismatch no longer appears.
 4. Re-run the smoke test (5 epochs, val2017) and confirm the pruned model trains, then record the new curve.
 5. Keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
 6. Once the smoke test validates the pruned model, run the full Kaggle fine-tune. It uses 16 epochs, `close_mosaic=4` (12 mosaic, 4 clean), and `patience=7`.
