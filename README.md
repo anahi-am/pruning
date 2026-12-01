@@ -129,7 +129,7 @@ The pruned checkpoint can be fine-tuned on full COCO with `src/fine_tuning.py`.
 3. Paste the contents of `src/fine_tuning.py` into the notebook and run the cells in order
 
 The dataset is already in YOLO format and mounts at
-`/kaggle/input/ms-coco-2017-dataset-yolo-format`:
+`/kaggle/input/datasets/alifshahariar/ms-coco-2017-dataset-yolo-format/coco`:
 
 ```
 train/
@@ -144,6 +144,8 @@ The script:
 
 - builds `/kaggle/working/coco_finetune.yaml` from the dataset layout
 - validates sampled labels (5 fields, class IDs 0 to 79) before training
+- redirects Ultralytics label caches to `/kaggle/working/label_caches` so
+  `/kaggle/input` is never written to
 - pulls `Anahia/yolo26n_pruned` from Hugging Face
 - trains the loaded pruned module directly, bypassing the `model.yaml` rebuild
   that would otherwise reconstruct the unpruned architecture
@@ -157,7 +159,8 @@ Outputs:
 
 Notes:
 
-- `/kaggle/input` is read only. Ultralytics skips its label cache and rescans labels on each run
+- `/kaggle/input` is read only. The script redirects Ultralytics label caches to
+  `/kaggle/working/label_caches` so labels are scanned once and reused
 - the full run uses 16 epochs with `close_mosaic=4` and `patience=7`
 - 16 epochs on full COCO is near the 12 hour limit on a T4 and a P100 may be slower. Lower `EPOCHS` or resume from `last.pt` if needed
 - if the label check fails, the dataset class IDs do not match the 80 class COCO order

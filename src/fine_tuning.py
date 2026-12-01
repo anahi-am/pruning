@@ -1,10 +1,17 @@
 # %% [markdown]
 # # Fine-Tuning the Pruned YOLO Model on Full COCO
 # Run this notebook in Kaggle with a GPU and Internet enabled.
+#
+# The three code cells below are the full workflow:
+# 1. install and import
+# 2. prepare the dataset, load the pruned checkpoint, and sanity check
+# 3. train, save, reload, and evaluate
 
 # %%
 import subprocess
 import sys
+from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
 if Path("/kaggle").is_dir():
@@ -21,11 +28,9 @@ if Path("/kaggle").is_dir():
         check=True,
     )
 
-# %%
-from dataclasses import dataclass
-
 import torch
 from ultralytics import YOLO
+from ultralytics.data.dataset import YOLODataset
 from ultralytics.models.yolo.detect import DetectionTrainer
 
 try:
@@ -36,8 +41,16 @@ from ultralytics.utils import YAML
 from ultralytics.utils.checks import check_yaml
 from ultralytics.utils.downloads import download
 
-COCO_INPUT_DIR = Path("/kaggle/input/ms-coco-2017-dataset-yolo-format")
+KAGGLE_INPUT_DIR = Path("/kaggle/input")
+COCO_INPUT_DIR = (
+    KAGGLE_INPUT_DIR
+    / "datasets"
+    / "alifshahariar"
+    / "ms-coco-2017-dataset-yolo-format"
+    / "coco"
+)
 WORK_DATASET_DIR = Path("/kaggle/working/datasets/coco")
+LABEL_CACHE_DIR = Path("/kaggle/working/label_caches")
 COCO_YAML = Path("/kaggle/working/coco_finetune.yaml")
 OUTPUT_PATH = Path("/kaggle/working/yolo26n_pruned_finetuned.pt")
 RUN_PROJECT = Path("/kaggle/working/runs/train")
@@ -67,7 +80,6 @@ SPLITS = ("train", "val")
 ULTRALYTICS_SPLITS = ("train2017", "val2017")
 
 
-# %%
 @dataclass(frozen=True)
 class DatasetLayout:
     data_root: Path
@@ -246,6 +258,34 @@ def build_dataset_config(
     return config
 
 
+def redirect_label_cache_to_working() -> None:
+    if not hasattr(YOLODataset, "_load_or_scan_cache"):
+        raise RuntimeError(
+            "This Ultralytics version does not expose "
+            "YOLODataset._load_or_scan_cache"
+        )
+    if getattr(YOLODataset, "_writable_cache_patch", False):
+        return
+
+    original = YOLODataset._load_or_scan_cache
+
+    @wraps(original)
+    def _load_or_scan_cache(self, cache_path, cache_hash):
+        cache_path = Path(cache_path)
+        try:
+            relative = cache_path.relative_to(KAGGLE_INPUT_DIR)
+        except ValueError:
+            return original(self, cache_path, cache_hash)
+
+        writable_path = LABEL_CACHE_DIR / relative
+        writable_path.parent.mkdir(parents=True, exist_ok=True)
+        return original(self, writable_path, cache_hash)
+
+    YOLODataset._load_or_scan_cache = _load_or_scan_cache
+    YOLODataset._writable_cache_patch = True
+    print(f"Label caches redirected to {LABEL_CACHE_DIR}")
+
+
 def sanity_check_model(model: YOLO) -> float:
     metrics = model.val(
         data=SANITY_DATA,
@@ -276,8 +316,8 @@ if __name__ == "__main__":
         lowest, highest = validate_labels(layout.label_dirs[split], split)
         print(f"{split} class ids: {lowest} to {highest}")
 
-# %%
-if __name__ == "__main__":
+    redirect_label_cache_to_working()
+
     from huggingface_hub import hf_hub_download
 
     model_path = hf_hub_download(repo_id=MODEL_REPO_ID, filename=MODEL_FILENAME)
@@ -295,6 +335,8 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
+    redirect_label_cache_to_working()
+
     trainer = DetectionTrainer(
         overrides={
             "model": model_path,
@@ -328,8 +370,6 @@ if __name__ == "__main__":
         )
     trainer.train()
 
-# %%
-if __name__ == "__main__":
     best_path = RUN_PROJECT / RUN_NAME / "weights" / "best.pt"
     best_model = YOLO(str(best_path))
     best_model.save(str(OUTPUT_PATH))
@@ -341,8 +381,6 @@ if __name__ == "__main__":
     print(f"Saved fine-tuned model to {OUTPUT_PATH}")
     print("Post-training reload verified")
 
-# %%
-if __name__ == "__main__":
     metrics = YOLO(str(OUTPUT_PATH)).val(
         data=str(COCO_YAML),
         imgsz=IMAGE_SIZE,
