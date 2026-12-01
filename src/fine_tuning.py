@@ -6,8 +6,14 @@
 # 1. install and import
 # 2. prepare the dataset, load the pruned checkpoint, and sanity check
 # 3. train, save, reload, and evaluate
+#
+# The run targets 30 epochs in 10-epoch sessions. The first session uses
+# RESUME=False. On later sessions set RESUME=True to continue from the
+# last.pt checkpoint stored in the Hugging Face checkpoint repo.
 
 # %%
+import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -32,6 +38,7 @@ import torch
 from ultralytics import YOLO
 from ultralytics.data.dataset import YOLODataset
 from ultralytics.models.yolo.detect import DetectionTrainer
+from ultralytics.nn.tasks import load_checkpoint
 
 try:
     from ultralytics.utils import ASSETS_URL
@@ -58,8 +65,17 @@ RUN_NAME = "pruned_finetune"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
 MODEL_FILENAME = "yolo26n_pruned.pt"
+HF_CHECKPOINT_REPO_ID = "Anahia/yolo26n_pruned_finetuned"
+HF_CHECKPOINT_PRIVATE = True
+HF_TOKEN_SECRET = "HF_TOKEN"
+CHECKPOINT_LAST = "last.pt"
+CHECKPOINT_BEST = "best.pt"
 
-EPOCHS = 16
+RESUME = False
+UPLOAD_CHECKPOINTS = True
+CHECKPOINT_UPLOAD_PERIOD = 1
+EPOCHS = 30
+SESSION_EPOCHS = 10
 CLOSE_MOSAIC = 4
 IMAGE_SIZE = 640
 BATCH = 16
@@ -258,12 +274,26 @@ def build_dataset_config(
     return config
 
 
+def _ensure_writable_dir(path: Path) -> None:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.touch()
+        probe.unlink()
+    except OSError as exc:
+        raise RuntimeError(f"Cache directory {path} is not writable: {exc}") from exc
+    print(f"Cache directory is writable: {path}")
+
+
 def redirect_label_cache_to_working() -> None:
     if not hasattr(YOLODataset, "_load_or_scan_cache"):
         raise RuntimeError(
             "This Ultralytics version does not expose "
             "YOLODataset._load_or_scan_cache"
         )
+
+    _ensure_writable_dir(LABEL_CACHE_DIR)
+
     if getattr(YOLODataset, "_writable_cache_patch", False):
         return
 
@@ -278,8 +308,13 @@ def redirect_label_cache_to_working() -> None:
             return original(self, cache_path, cache_hash)
 
         writable_path = LABEL_CACHE_DIR / relative
-        writable_path.parent.mkdir(parents=True, exist_ok=True)
-        return original(self, writable_path, cache_hash)
+        try:
+            writable_path.parent.mkdir(parents=True, exist_ok=True)
+            return original(self, writable_path, cache_hash)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Label cache preparation failed at {writable_path}: {exc}"
+            ) from exc
 
     YOLODataset._load_or_scan_cache = _load_or_scan_cache
     YOLODataset._writable_cache_patch = True
@@ -302,6 +337,129 @@ def sanity_check_model(model: YOLO) -> float:
     return map50
 
 
+def _hf_token() -> str | None:
+    token = os.environ.get("HF_TOKEN")
+    if token:
+        return token
+    try:
+        from kaggle_secrets import UserSecretsClient
+    except ImportError:
+        return None
+    try:
+        return UserSecretsClient().get_secret(HF_TOKEN_SECRET)
+    except Exception:
+        return None
+
+
+def _hf_api():
+    from huggingface_hub import HfApi
+
+    token = _hf_token()
+    if not token:
+        raise RuntimeError(
+            f"HF_TOKEN is required to upload checkpoints. "
+            f"Add the Kaggle secret {HF_TOKEN_SECRET}"
+        )
+    api = HfApi(token=token)
+    api.create_repo(
+        repo_id=HF_CHECKPOINT_REPO_ID,
+        repo_type="model",
+        private=HF_CHECKPOINT_PRIVATE,
+        exist_ok=True,
+    )
+    return api
+
+
+def _download_checkpoint(
+    repo_id: str, filename: str, force_download: bool = False
+) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    try:
+        return Path(
+            hf_hub_download(
+                repo_id=repo_id,
+                filename=filename,
+                token=_hf_token(),
+                force_download=force_download,
+            )
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not download {filename} from {repo_id}: {exc}"
+        ) from exc
+
+
+def _prepare_resume_checkpoints() -> Path:
+    weights_dir = RUN_PROJECT / RUN_NAME / "weights"
+    weights_dir.mkdir(parents=True, exist_ok=True)
+
+    last_source = _download_checkpoint(
+        HF_CHECKPOINT_REPO_ID, CHECKPOINT_LAST, force_download=True
+    )
+    last_path = weights_dir / CHECKPOINT_LAST
+    shutil.copy2(last_source, last_path)
+
+    try:
+        best_source = _download_checkpoint(
+            HF_CHECKPOINT_REPO_ID, CHECKPOINT_BEST, force_download=True
+        )
+    except RuntimeError:
+        pass
+    else:
+        shutil.copy2(best_source, weights_dir / CHECKPOINT_BEST)
+
+    return last_path
+
+
+def _upload_checkpoint(api, path: Path, filename: str) -> None:
+    if not path.exists():
+        return
+    api.upload_file(
+        path_or_fileobj=str(path),
+        path_in_repo=filename,
+        repo_id=HF_CHECKPOINT_REPO_ID,
+    )
+
+
+def _upload_checkpoints(api, trainer) -> None:
+    if not UPLOAD_CHECKPOINTS or api is None:
+        return
+    if CHECKPOINT_UPLOAD_PERIOD <= 0:
+        return
+    if (trainer.epoch + 1) % CHECKPOINT_UPLOAD_PERIOD != 0:
+        return
+    for path, filename in (
+        (trainer.last, CHECKPOINT_LAST),
+        (trainer.best, CHECKPOINT_BEST),
+    ):
+        try:
+            _upload_checkpoint(api, path, filename)
+        except Exception as exc:
+            print(f"Checkpoint upload failed for {filename}: {exc}")
+
+
+def _stop_after_session(trainer) -> None:
+    if SESSION_EPOCHS <= 0:
+        return
+    completed = trainer.epoch + 1 - trainer.start_epoch
+    if completed >= SESSION_EPOCHS:
+        trainer.stop = True
+        print(f"Stopping session after {completed} epochs")
+
+
+class PrunedDetectionTrainer(DetectionTrainer):
+    def setup_model(self):
+        if isinstance(self.model, torch.nn.Module):
+            return None
+        if not self.resume:
+            return super().setup_model()
+        checkpoint_path = self.model
+        weights, ckpt = load_checkpoint(checkpoint_path)
+        self.model = weights
+        return ckpt
+
+
 # %%
 if __name__ == "__main__":
     layout = resolve_dataset_layout(COCO_INPUT_DIR, WORK_DATASET_DIR)
@@ -318,11 +476,16 @@ if __name__ == "__main__":
 
     redirect_label_cache_to_working()
 
-    from huggingface_hub import hf_hub_download
+    hf_api = _hf_api() if UPLOAD_CHECKPOINTS else None
 
-    model_path = hf_hub_download(repo_id=MODEL_REPO_ID, filename=MODEL_FILENAME)
+    if RESUME:
+        model_path = str(_prepare_resume_checkpoints())
+        print(f"Resuming from {model_path}")
+    else:
+        model_path = str(_download_checkpoint(MODEL_REPO_ID, MODEL_FILENAME))
+        print(f"Loaded pruned model from {model_path}")
+
     model = YOLO(model_path)
-    print(f"Loaded pruned model from {model_path}")
     print(f"Parameters: {sum(p.numel() for p in model.model.parameters()):,}")
 
     model.model.eval()
@@ -337,7 +500,7 @@ if __name__ == "__main__":
 if __name__ == "__main__":
     redirect_label_cache_to_working()
 
-    trainer = DetectionTrainer(
+    trainer = PrunedDetectionTrainer(
         overrides={
             "model": model_path,
             "data": str(COCO_YAML),
@@ -356,22 +519,33 @@ if __name__ == "__main__":
             "project": str(RUN_PROJECT),
             "name": RUN_NAME,
             "exist_ok": True,
+            "resume": model_path if RESUME else False,
         }
     )
-    expected_params = sum(p.numel() for p in model.model.parameters())
-    model.model.requires_grad_(True)
-    trainer.model = model.model
-    trainer.setup_model()
-    actual_params = sum(p.numel() for p in trainer.model.parameters())
-    if actual_params != expected_params:
-        raise RuntimeError(
-            f"Trainer rebuilt the model from model.yaml: {actual_params:,} parameters, "
-            f"expected the pruned {expected_params:,}"
-        )
-    trainer.train()
+    trainer.add_callback("on_train_epoch_end", _stop_after_session)
+    trainer.add_callback("on_model_save", lambda t: _upload_checkpoints(hf_api, t))
 
+    if RESUME:
+        trainer.train()
+    else:
+        expected_params = sum(p.numel() for p in model.model.parameters())
+        model.model.requires_grad_(True)
+        trainer.model = model.model
+        actual_params = sum(p.numel() for p in trainer.model.parameters())
+        if actual_params != expected_params:
+            raise RuntimeError(
+                f"Trainer rebuilt the model from model.yaml: {actual_params:,} "
+                f"parameters, expected the pruned {expected_params:,}"
+            )
+        trainer.train()
+
+    last_path = RUN_PROJECT / RUN_NAME / "weights" / "last.pt"
     best_path = RUN_PROJECT / RUN_NAME / "weights" / "best.pt"
-    best_model = YOLO(str(best_path))
+    source_path = best_path if best_path.exists() else last_path
+    if not source_path.exists():
+        raise FileNotFoundError(f"No checkpoint found at {source_path}")
+
+    best_model = YOLO(str(source_path))
     best_model.save(str(OUTPUT_PATH))
 
     reloaded = YOLO(str(OUTPUT_PATH))
@@ -380,6 +554,17 @@ if __name__ == "__main__":
         reloaded.model(torch.zeros(1, 3, IMAGE_SIZE, IMAGE_SIZE))
     print(f"Saved fine-tuned model to {OUTPUT_PATH}")
     print("Post-training reload verified")
+
+    if UPLOAD_CHECKPOINTS and hf_api is not None:
+        for path, filename in (
+            (last_path, CHECKPOINT_LAST),
+            (best_path, CHECKPOINT_BEST),
+            (OUTPUT_PATH, OUTPUT_PATH.name),
+        ):
+            try:
+                _upload_checkpoint(hf_api, path, filename)
+            except Exception as exc:
+                print(f"Checkpoint upload failed for {filename}: {exc}")
 
     metrics = YOLO(str(OUTPUT_PATH)).val(
         data=str(COCO_YAML),

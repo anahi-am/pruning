@@ -126,7 +126,8 @@ The pruned checkpoint can be fine-tuned on full COCO with `src/fine_tuning.py`.
 
 1. Create a Kaggle notebook with a GPU accelerator and Internet enabled
 2. Add the dataset `alifshahariar/ms-coco-2017-dataset-yolo-format` via Add Input
-3. Paste the contents of `src/fine_tuning.py` into the notebook and run the cells in order
+3. Add a Kaggle secret named `HF_TOKEN` with write access to Hugging Face
+4. Paste the contents of `src/fine_tuning.py` into the notebook and run the cells in order
 
 The dataset is already in YOLO format and mounts at
 `/kaggle/input/datasets/alifshahariar/ms-coco-2017-dataset-yolo-format/coco`:
@@ -149,20 +150,31 @@ The script:
 - pulls `Anahia/yolo26n_pruned` from Hugging Face
 - trains the loaded pruned module directly, bypassing the `model.yaml` rebuild
   that would otherwise reconstruct the unpruned architecture
-- trains for `EPOCHS` epochs and writes `/kaggle/working/yolo26n_pruned_finetuned.pt`
+- trains for `EPOCHS` epochs in `SESSION_EPOCHS` chunks and writes
+  `/kaggle/working/yolo26n_pruned_finetuned.pt`
+- uploads `last.pt` and `best.pt` to `Anahia/yolo26n_pruned_finetuned` after
+  each epoch
 - runs `val()` on the fine-tuned checkpoint
 
 Outputs:
 
+- `/kaggle/working/runs/train/pruned_finetune/weights/last.pt`
 - `/kaggle/working/runs/train/pruned_finetune/weights/best.pt`
 - `/kaggle/working/yolo26n_pruned_finetuned.pt`
+- `Anahia/yolo26n_pruned_finetuned/last.pt`
+- `Anahia/yolo26n_pruned_finetuned/best.pt`
 
 Notes:
 
 - `/kaggle/input` is read only. The script redirects Ultralytics label caches to
   `/kaggle/working/label_caches` so labels are scanned once and reused
-- the full run uses 16 epochs with `close_mosaic=4` and `patience=7`
-- 16 epochs on full COCO is near the 12 hour limit on a T4 and a P100 may be slower. Lower `EPOCHS` or resume from `last.pt` if needed
+- the run targets 30 epochs total with `close_mosaic=4` and `patience=7`
+- each session stops after `SESSION_EPOCHS=10` epochs, so the run fits in three
+  Kaggle sessions
+- the first session uses `RESUME=False`. On later sessions set `RESUME=True` so
+  the script downloads `last.pt` from Hugging Face and continues the same run
+- if the HF secret or upload is unavailable, set `UPLOAD_CHECKPOINTS=False` for
+  a local-only run
 - if the label check fails, the dataset class IDs do not match the 80 class COCO order
 
 ## Tests
