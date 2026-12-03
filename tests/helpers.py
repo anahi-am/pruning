@@ -37,6 +37,57 @@ class TinyC3k2(nn.Module):
         return self.cv2(torch.cat((y, y), dim=1))
 
 
+class Bottleneck(nn.Module):
+    def __init__(self, channels: int, hidden_channels: int) -> None:
+        super().__init__()
+        self.cv1 = TinyConv(channels, hidden_channels)
+        self.cv2 = TinyConv(hidden_channels, channels)
+        self.add = True
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x + self.cv2(self.cv1(x))
+
+
+class TinyC3k(nn.Module):
+    def __init__(self, channels: int, hidden_channels: int, n: int = 2) -> None:
+        super().__init__()
+        self.cv1 = TinyConv(channels, channels)
+        self.cv2 = TinyConv(channels, channels)
+        self.cv3 = TinyConv(channels * 2, channels)
+        self.m = nn.Sequential(
+            *(Bottleneck(channels, hidden_channels) for _ in range(n))
+        )
+        self.f = -1
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.cv3(torch.cat((self.m(self.cv1(x)), self.cv2(x)), dim=1))
+
+
+class C3k2(nn.Module):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        hidden_channels: int,
+        nested: bool = False,
+    ) -> None:
+        super().__init__()
+        self.cv1 = TinyConv(in_channels, out_channels)
+        self.cv2 = TinyConv(out_channels * 2, out_channels)
+        block = (
+            TinyC3k(out_channels, hidden_channels)
+            if nested
+            else Bottleneck(out_channels, hidden_channels)
+        )
+        self.m = nn.ModuleList([block])
+        self.f = -1
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.cv1(x)
+        z = self.m[0](y)
+        return self.cv2(torch.cat((y, z), dim=1))
+
+
 class TinySPPF(nn.Module):
     def __init__(self, channels: int) -> None:
         super().__init__()

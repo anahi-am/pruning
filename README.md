@@ -14,10 +14,25 @@ uv add ultralytics torch torchvision
 ```python
 from src.prune_model import prune_yolo_model
 
-prune_yolo_model(model_path="yolo26n.pt", ratio=0.15, output_path="yolo26n_pruned.pt")
+prune_yolo_model(
+    model_path="yolo26n.pt",
+    scope="c3k2-internal",
+    ratio=0.05,
+    output_path="yolo26n_c3k2_pruned_005.pt",
+)
 ```
 
-Defaults are `ratio=0.15`, `scoring="l1"`, and `layer_ratios="depth"`.
+Defaults are `scope="c3k2-internal"`, `ratio=0.05`, and `scoring="l1"`.
+The previous boundary pipeline is still available:
+
+```python
+prune_yolo_model(
+    model_path="yolo26n.pt",
+    scope="boundary",
+    ratio=0.15,
+    output_path="yolo26n_pruned.pt",
+)
+```
 
 ## Scoring
 
@@ -33,11 +48,11 @@ decides which channels survive. Three methods are available:
 `bn` and `bn_l1` fall back to L1 for convolutions without BatchNorm.
 
 ```python
-prune_yolo_model(..., scoring="bn_l1")
+prune_yolo_model(..., scope="boundary", scoring="bn_l1")
 ```
 
 ```bash
-python -m src.prune_model --ratio 0.15 --scoring bn_l1
+python -m src.prune_model --scope boundary --ratio 0.15 --scoring bn_l1
 ```
 
 On coco8 with uniform layer ratios at ratio 0.05, L1 beat BN gamma (untuned
@@ -54,11 +69,11 @@ remains the default. See docs/pruning-decisions.md for the full comparison.
   `ratio` at the deepest.
 
 ```python
-prune_yolo_model(..., layer_ratios="uniform")
+prune_yolo_model(..., scope="boundary", layer_ratios="uniform")
 ```
 
 ```bash
-python -m src.prune_model --ratio 0.15 --layer-ratios uniform
+python -m src.prune_model --scope boundary --ratio 0.15 --layer-ratios uniform
 ```
 
 On coco8 with L1 scoring:
@@ -83,6 +98,37 @@ nominal ratio does. The default depth 0.15 run removes 7.0% and warns, so
 fine-tuning is expected. Depth 0.10 does not warn (4.8%); uniform 0.10 does
 (9.3%).
 
+`layer_ratios` applies only to `scope="boundary"`. The C3k2 internal scope uses
+a uniform ratio across its selected targets.
+
+## C3k2 Internal Pruning
+
+`scope="c3k2-internal"` prunes only the hidden channel pair inside each
+Bottleneck that is nested under a C3k2 layer. For every target it removes the
+same mask from `cv1.conv` output and `cv2.conv` input, and prunes the matching
+`cv1.bn`. The residual path, C3k2 outer `cv1`/`cv2`, split/concat channels, and
+PSABlock attention are untouched.
+
+The discovery walks recursively into nested C3k. On `yolo26n.pt` it finds 13
+Bottleneck hidden pairs:
+
+```bash
+python -m src.prune_model --scope c3k2-internal --ratio 0.05 --dry-run
+```
+
+At `0.05`, the minimum-zero guard skips targets where
+`floor(hidden_channels * ratio) == 0`. That leaves 9 active targets and 4
+skipped targets:
+
+```text
+Targets: 13 total, 9 active, 4 skipped
+Params: 2,572,280 -> 2,554,970 (0.67% reduction)
+```
+
+The skipped targets are the hidden-8 block in layer 2, the hidden-16 block in
+layer 4, and both hidden-16 blocks in layer 16. Active targets remove 1 filter
+from hidden-32 blocks and 3 filters from hidden-64 blocks.
+
 ## Project Structure
 
 ```
@@ -90,6 +136,7 @@ pruning/
 ├── src/
 │   ├── __init__.py
 │   ├── prune_model.py     # Core coordination logic
+│   ├── c3k2_internal.py   # C3k2 Bottleneck hidden-channel pruning
 │   ├── scoring.py         # L1, BatchNorm-gamma, and combined scoring
 │   ├── dependency_graph.py# Architectural dependency mapping
 │   ├── mask_generator.py  # Synchronized mask creation and layer ratios

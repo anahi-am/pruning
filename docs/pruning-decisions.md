@@ -160,10 +160,39 @@ submodule-level graph edges and coupling groups: Bottleneck residual masks,
 C3k2 `cv1` split alignment, final `cv2` concat alignment, nested C3k masks, and
 grouped-convolution validity. Stage B is deferred.
 
+## C3k2 Stage A implementation
+
+Branch `c3k2` makes `scope="c3k2-internal"` the default and starts at ratio
+`0.05`. The boundary pipeline remains available with
+`--scope boundary --ratio 0.15`.
+
+Discovery walks every C3k2 recursively, including nested C3k Bottlenecks. On
+`yolo26n.pt` it finds 13 hidden pairs. For each target, the same mask is applied
+to `cv1.conv` output and `cv2.conv` input, and `cv1.bn` is pruned. The residual
+path, C3k2 outer convolutions, split/concat channels, and PSABlock attention are
+untouched.
+
+The minimum-zero guard uses `num_to_remove = floor(hidden_channels * ratio)` and
+skips the target when the result is zero. At `0.05`:
+
+```text
+Targets: 13 total, 9 active, 4 skipped
+Params: 2,572,280 -> 2,554,970 (0.67% reduction)
+```
+
+The four skipped targets are the hidden-8 block in layer 2, the hidden-16 block
+in layer 4, and both hidden-16 blocks in layer 16. Active targets remove one
+filter from hidden-32 blocks and three filters from hidden-64 blocks. Dry-run
+must be reviewed before applying masks because integer rounding changes the
+effective ratio on small blocks.
+
+Next validation is a short coco8 fine-tune of the Stage A artifact. It must run
+before any full COCO run.
+
 ## Next decision: establish the 0.15 held-out baseline first
 
 Run the full Kaggle fine-tune on the 0.15 artifact before adding more pruning
-variables. The run uses 16 epochs, `close_mosaic=4`, `patience=7`,
-`optimizer="auto"`, and held-out val2017. This establishes a clean baseline for
-the current pipeline. C3k2 Stage A should be evaluated against that baseline,
-not mixed into the first full run.
+variables. The run uses 30 epochs across 10-epoch sessions, `close_mosaic=4`,
+`patience=7`, `optimizer="auto"`, and held-out val2017. This establishes a clean
+baseline for the current pipeline. C3k2 Stage A should be evaluated against that
+baseline, not mixed into the first full run.
