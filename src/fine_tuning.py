@@ -288,8 +288,7 @@ def _ensure_writable_dir(path: Path) -> None:
 def redirect_label_cache_to_working() -> None:
     if not hasattr(YOLODataset, "_load_or_scan_cache"):
         raise RuntimeError(
-            "This Ultralytics version does not expose "
-            "YOLODataset._load_or_scan_cache"
+            "This Ultralytics version does not expose YOLODataset._load_or_scan_cache"
         )
 
     _ensure_writable_dir(LABEL_CACHE_DIR)
@@ -347,7 +346,7 @@ def _hf_token() -> str | None:
         return None
     try:
         return UserSecretsClient().get_secret(HF_TOKEN_SECRET)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -435,7 +434,7 @@ def _upload_checkpoints(api, trainer) -> None:
     ):
         try:
             _upload_checkpoint(api, path, filename)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             print(f"Checkpoint upload failed for {filename}: {exc}")
 
 
@@ -556,15 +555,10 @@ if __name__ == "__main__":
     print("Post-training reload verified")
 
     if UPLOAD_CHECKPOINTS and hf_api is not None:
-        for path, filename in (
-            (last_path, CHECKPOINT_LAST),
-            (best_path, CHECKPOINT_BEST),
-            (OUTPUT_PATH, OUTPUT_PATH.name),
-        ):
-            try:
-                _upload_checkpoint(hf_api, path, filename)
-            except Exception as exc:
-                print(f"Checkpoint upload failed for {filename}: {exc}")
+        try:
+            _upload_checkpoint(hf_api, OUTPUT_PATH, OUTPUT_PATH.name)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Checkpoint upload failed for {OUTPUT_PATH.name}: {exc}")
 
     metrics = YOLO(str(OUTPUT_PATH)).val(
         data=str(COCO_YAML),
