@@ -5,6 +5,8 @@
 # A few epochs on 5k images gives meaningful recovery signal in ~25 minutes.
 
 # %%
+import hashlib
+import json
 import subprocess
 import sys
 
@@ -26,11 +28,14 @@ from huggingface_hub import hf_hub_download
 WORK_DIR = Path("/content/datasets/coco_smoke")
 COCO_YAML = Path("/content/coco_smoke.yaml")
 OUTPUT_PATH = Path("/content/yolo26n_c3k2_pruned_005_smoke_finetuned.pt")
+SMOKE_METRICS_PATH = Path("/content/c3k2_smoke_metrics.json")
 RUN_PROJECT = Path("/content/runs/train")
-RUN_NAME = "smoke_finetune"
+RUN_NAME = "smoke_finetune_c3k2_005"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
 MODEL_FILENAME = "yolo26n_c3k2_pruned_005.pt"
+EXPECTED_PARAMS = 2_554_970
+EXPECTED_SHA256 = "04200353bf49ada52ca0345b826a64c2a9d0a6f269dbc190e7d9e75a04c67a11"
 
 EPOCHS = 5
 IMAGE_SIZE = 640
@@ -42,10 +47,11 @@ LRF = 0.01
 OPTIMIZER = "auto"
 WARMUP_EPOCHS = 1
 PATIENCE = 5
+CLOSE_MOSAIC = 4
 AMP = True
 
 SANITY_DATA = "coco8.yaml"
-SANITY_MIN_MAP50 = 0.001
+SANITY_MIN_MAP50 = 0.5
 
 # %% [markdown]
 # ## 1. Download COCO val2017 as training data
@@ -113,10 +119,23 @@ print(f"Dataset config written to {COCO_YAML}")
 # ## 2. Load pruned model
 
 # %%
-model_path = hf_hub_download(repo_id=MODEL_REPO_ID, filename=MODEL_FILENAME)
-model = YOLO(model_path)
+model_path = Path(hf_hub_download(repo_id=MODEL_REPO_ID, filename=MODEL_FILENAME))
+actual_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+if actual_sha256 != EXPECTED_SHA256:
+    raise RuntimeError(
+        f"Artifact SHA256 mismatch: got {actual_sha256}, expected {EXPECTED_SHA256}"
+    )
+
+model = YOLO(str(model_path))
+loaded_params = sum(p.numel() for p in model.model.parameters())
 print(f"Loaded pruned model from {model_path}")
-print(f"Parameters: {sum(p.numel() for p in model.model.parameters()):,}")
+print(f"SHA256: {actual_sha256}")
+print(f"Parameters: {loaded_params:,}")
+if loaded_params != EXPECTED_PARAMS:
+    raise RuntimeError(
+        f"Artifact parameter mismatch: got {loaded_params:,}, "
+        f"expected {EXPECTED_PARAMS:,}"
+    )
 
 model.model.eval()
 with torch.no_grad():
@@ -132,19 +151,37 @@ sanity_map50 = float(metrics.box.map50)
 if sanity_map50 < SANITY_MIN_MAP50:
     raise RuntimeError(
         f"Sanity check failed: mAP50 {sanity_map50:.4f} on {SANITY_DATA} "
-        f"is below {SANITY_MIN_MAP50}; checkpoint is likely broken"
+        f"is below {SANITY_MIN_MAP50}; checkpoint is not the expected "
+        f"C3k2 artifact or is broken"
     )
 print(f"Sanity check passed: mAP50 {sanity_map50:.4f} on {SANITY_DATA}")
 
 # %% [markdown]
-# ## 4. Fine-tune
+# ## 4. Pre-training val2017 baseline
+
+# %%
+baseline_metrics = model.val(
+    data=str(COCO_YAML),
+    imgsz=IMAGE_SIZE,
+    batch=BATCH,
+    device=DEVICE,
+    verbose=False,
+)
+baseline_map50 = float(baseline_metrics.box.map50)
+baseline_map95 = float(baseline_metrics.box.map)
+print(f"Baseline mAP50:    {baseline_map50:.4f}")
+print(f"Baseline mAP50-95: {baseline_map95:.4f}")
+
+# %% [markdown]
+# ## 5. Fine-tune
 
 # %%
 trainer = DetectionTrainer(
     overrides={
-        "model": model_path,
+        "model": str(model_path),
         "data": str(COCO_YAML),
         "epochs": EPOCHS,
+        "close_mosaic": CLOSE_MOSAIC,
         "imgsz": IMAGE_SIZE,
         "batch": BATCH,
         "device": DEVICE,
@@ -173,14 +210,26 @@ if actual_params != expected_params:
 trainer.train()
 
 # %% [markdown]
-# ## 5. Save and verify
+# ## 6. Save and verify
 
 # %%
 best_path = RUN_PROJECT / RUN_NAME / "weights" / "best.pt"
 best_model = YOLO(str(best_path))
+best_params = sum(p.numel() for p in best_model.model.parameters())
+if best_params != EXPECTED_PARAMS:
+    raise RuntimeError(
+        f"Best checkpoint parameter mismatch: got {best_params:,}, "
+        f"expected {EXPECTED_PARAMS:,}"
+    )
 best_model.save(str(OUTPUT_PATH))
 
 reloaded = YOLO(str(OUTPUT_PATH))
+reloaded_params = sum(p.numel() for p in reloaded.model.parameters())
+if reloaded_params != EXPECTED_PARAMS:
+    raise RuntimeError(
+        f"Reloaded model parameter mismatch: got {reloaded_params:,}, "
+        f"expected {EXPECTED_PARAMS:,}"
+    )
 reloaded.model.eval()
 with torch.no_grad():
     reloaded.model(torch.zeros(1, 3, IMAGE_SIZE, IMAGE_SIZE))
@@ -188,17 +237,39 @@ print(f"Saved fine-tuned model to {OUTPUT_PATH}")
 print("Post-training reload verified")
 
 # %% [markdown]
-# ## 6. Evaluate
+# ## 7. Evaluate
 
 # %%
-metrics = YOLO(str(OUTPUT_PATH)).val(
+final_metrics = YOLO(str(OUTPUT_PATH)).val(
     data=str(COCO_YAML),
     imgsz=IMAGE_SIZE,
     batch=BATCH,
     device=DEVICE,
 )
-print(f"mAP50:    {metrics.box.map50:.4f}")
-print(f"mAP50-95: {metrics.box.map:.4f}")
+final_map50 = float(final_metrics.box.map50)
+final_map95 = float(final_metrics.box.map)
+delta_map50 = final_map50 - baseline_map50
+delta_map95 = final_map95 - baseline_map95
+print(f"mAP50:    {baseline_map50:.4f} -> {final_map50:.4f} ({delta_map50:+.4f})")
+print(f"mAP50-95: {baseline_map95:.4f} -> {final_map95:.4f} ({delta_map95:+.4f})")
+
+metrics_report = {
+    "model_filename": MODEL_FILENAME,
+    "model_sha256": actual_sha256,
+    "params": loaded_params,
+    "epochs": EPOCHS,
+    "close_mosaic": CLOSE_MOSAIC,
+    "sanity_map50": sanity_map50,
+    "baseline_map50": baseline_map50,
+    "baseline_map95": baseline_map95,
+    "final_map50": final_map50,
+    "final_map95": final_map95,
+    "delta_map50": delta_map50,
+    "delta_map95": delta_map95,
+    "output_path": str(OUTPUT_PATH),
+}
+SMOKE_METRICS_PATH.write_text(json.dumps(metrics_report, indent=2) + "\n")
+print(f"Metrics written to {SMOKE_METRICS_PATH}")
 print()
-print("Smoke test complete. If mAP50 is trending upward across epochs,")
-print("the training loop is working. Proceed to the full Kaggle run.")
+print("Smoke test complete. If mAP50 recovered against the baseline,")
+print("proceed to the C3k2 ratio sweep.")
