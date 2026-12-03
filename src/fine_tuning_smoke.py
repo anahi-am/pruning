@@ -25,12 +25,12 @@ from huggingface_hub import hf_hub_download
 
 WORK_DIR = Path("/content/datasets/coco_smoke")
 COCO_YAML = Path("/content/coco_smoke.yaml")
-OUTPUT_PATH = Path("/content/yolo26n_pruned_smoke_finetuned.pt")
+OUTPUT_PATH = Path("/content/yolo26n_c3k2_pruned_005_smoke_finetuned.pt")
 RUN_PROJECT = Path("/content/runs/train")
 RUN_NAME = "smoke_finetune"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
-MODEL_FILENAME = "yolo26n_pruned.pt"
+MODEL_FILENAME = "yolo26n_c3k2_pruned_005.pt"
 
 EPOCHS = 5
 IMAGE_SIZE = 640
