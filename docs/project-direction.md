@@ -6,35 +6,35 @@ The first path pruned boundary convolutions at ratio 0.15, producing
 `yolo26n_pruned.pt` with 2,391,142 parameters, a 7.04% reduction. Untuned coco8 mAP50 was 0.3315, well below the 0.9427 baseline, so it required fine-tuning.
 The reduction was not meaningful enough to justify the accuracy cost as the main direction, so the project moved to C3k2 internal Bottleneck pruning.
 
-## Current direction: C3k2 Stage A at 0.05
+## Current direction: C3k2 Stage A at 0.15
 
 `scope="c3k2-internal"` prunes the hidden channel pair inside Bottleneck blocks
 nested under C3k2. The same mask is applied to `cv1.conv` output and `cv2.conv`
 input, and `cv1.bn` is pruned. Residual paths, outer C3k2 convolutions,
 split/concat channels, and PSABlock attention stay intact.
 
-Stage A uses ratio 0.05 and a floor-based minimum-zero guard. On `yolo26n.pt`
-it finds 13 targets; 9 are active and 4 are skipped because their hidden width
-is too small. The artifact has 2,554,970 parameters, down 17,310 (0.67%) from
-2,572,280. The small reduction is intentional: Stage A tests correctness and
-recoverability, not final compression.
+Stage A uses ratio 0.15 and a floor-based minimum-zero guard. On `yolo26n.pt`
+it finds 13 targets and all 13 are active. The artifact has 2,514,276
+parameters, down 58,004 (2.25%) from 2,572,280.
 
-The artifact is `yolo26n_c3k2_pruned_005.pt` in `Anahia/yolo26n_pruned`.
-Untuned coco8 validation gives mAP50 0.9261 and mAP50-95 0.6294, versus 0.9427
+The artifact is `yolo26n_c3k2_pruned_015.pt` in `Anahia/yolo26n_pruned`.
+Untuned coco8 validation gives mAP50 0.7881 and mAP50-95 0.5494, versus 0.9427
 and 0.6693 for the original model. Coco8 has only 4 validation images and 17
 instances, so these numbers are a sanity check, not a generalization result.
-Precision rose and recall fell; localization at mAP75 degraded.
+
+The earlier 0.05 gate had 9 active and 4 skipped targets, 2,554,970 parameters
+(0.67% reduction), and untuned coco8 mAP50 0.9261. It was too small a change to
+justify a full training run.
 
 ## Next step
 
-Run the 5-epoch val2017 smoke fine-tune on the C3k2 0.05 artifact with
+Run the 5-epoch val2017 smoke fine-tune on the C3k2 0.15 artifact with
 `src/fine_tuning_smoke.py`. This is the recoverability gate before any full COCO
 run.
 
-- If recovery is healthy, sweep the ratio upward and compare accuracy per
-  parameter against the boundary path.
-- If recovery fails, stop the ratio sweep and diagnose which targets are
-  sensitive.
+- If recovery is healthy, compare normal fine tuning with distillation.
+- If recovery fails, diagnose which targets are sensitive before changing the
+  pruning scope.
 - Do not run a full COCO C3k2 run until the smoke result passes.
 
 The 0.15 boundary run remains a reference baseline, not the primary path.
@@ -48,7 +48,8 @@ accuracy on held-out COCO val.
 
 ## Open questions
 
-- Does C3k2 0.05 recover after the smoke fine-tune?
+- Does C3k2 0.15 recover after the smoke fine-tune?
+- Does distillation recover more than normal fine tuning at 0.15?
 - How high can the internal ratio go before the minimum-zero guard skips too
   many targets?
 - Does internal pruning give better accuracy per parameter than boundary

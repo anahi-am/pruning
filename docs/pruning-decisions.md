@@ -161,8 +161,8 @@ grouped-convolution validity. Stage B is deferred.
 
 ## C3k2 Stage A implementation
 
-Branch `c3k2` makes `scope="c3k2-internal"` the default and starts at ratio
-`0.05`. The boundary pipeline remains available with
+Branch `c3k2` makes `scope="c3k2-internal"` the default and now uses ratio
+`0.15`. The boundary pipeline remains available with
 `--scope boundary --ratio 0.15`.
 
 Discovery walks every C3k2 recursively, including nested C3k Bottlenecks. On
@@ -172,21 +172,20 @@ path, C3k2 outer convolutions, split/concat channels, and PSABlock attention are
 untouched.
 
 The minimum-zero guard uses `num_to_remove = floor(hidden_channels * ratio)` and
-skips the target when the result is zero. At `0.05`:
+skips the target when the result is zero. At `0.15`:
 
 ```text
-Targets: 13 total, 9 active, 4 skipped
-Params: 2,572,280 -> 2,554,970 (0.67% reduction)
+Targets: 13 total, 13 active, 0 skipped
+Params: 2,572,280 -> 2,514,276 (2.25% reduction)
 ```
 
-The four skipped targets are the hidden-8 block in layer 2, the hidden-16 block
-in layer 4, and both hidden-16 blocks in layer 16. Active targets remove one
-filter from hidden-32 blocks and three filters from hidden-64 blocks. Dry-run
+The earlier `0.05` gate had 9 active and 4 skipped targets, removing 17,310
+parameters (0.67%). At `0.15`, every target removes at least one filter. Dry-run
 must be reviewed before applying masks because integer rounding changes the
 effective ratio on small blocks.
 
-Next validation is a short coco8 fine-tune of the Stage A artifact. It must run
-before any full COCO run.
+Next validation is a short val2017 smoke fine-tune of the Stage A `0.15`
+artifact. It must run before any full COCO run.
 
 ## Next decision: establish the 0.15 held-out baseline first
 

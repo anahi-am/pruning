@@ -10,7 +10,7 @@ from src.scoring import DEFAULT_SCORING, compute_scores
 
 C3K2_LAYER_TYPE = "C3k2"
 BOTTLENECK_LAYER_TYPE = "Bottleneck"
-DEFAULT_C3K2_RATIO = 0.05
+DEFAULT_C3K2_RATIO = 0.15
 
 
 @dataclass(frozen=True)

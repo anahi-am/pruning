@@ -17,12 +17,12 @@ from src.prune_model import prune_yolo_model
 prune_yolo_model(
     model_path="yolo26n.pt",
     scope="c3k2-internal",
-    ratio=0.05,
-    output_path="yolo26n_c3k2_pruned_005.pt",
+    ratio=0.15,
+    output_path="yolo26n_c3k2_pruned_015.pt",
 )
 ```
 
-Defaults are `scope="c3k2-internal"`, `ratio=0.05`, and `scoring="l1"`.
+Defaults are `scope="c3k2-internal"`, `ratio=0.15`, and `scoring="l1"`.
 The previous boundary pipeline is still available:
 
 ```python
@@ -113,21 +113,19 @@ The discovery walks recursively into nested C3k. On `yolo26n.pt` it finds 13
 Bottleneck hidden pairs:
 
 ```bash
-python -m src.prune_model --scope c3k2-internal --ratio 0.05 --dry-run
+python -m src.prune_model --scope c3k2-internal --ratio 0.15 --dry-run
 ```
 
-At `0.05`, the minimum-zero guard skips targets where
-`floor(hidden_channels * ratio) == 0`. That leaves 9 active targets and 4
-skipped targets:
+At `0.15`, the minimum-zero guard activates all 13 targets:
 
 ```text
-Targets: 13 total, 9 active, 4 skipped
-Params: 2,572,280 -> 2,554,970 (0.67% reduction)
+Targets: 13 total, 13 active, 0 skipped
+Params: 2,572,280 -> 2,514,276 (2.25% reduction)
 ```
 
-The skipped targets are the hidden-8 block in layer 2, the hidden-16 block in
-layer 4, and both hidden-16 blocks in layer 16. Active targets remove 1 filter
-from hidden-32 blocks and 3 filters from hidden-64 blocks.
+The minimum-zero guard uses `floor(hidden_channels * ratio)` and skips a target
+when the result is zero. At `0.05`, four targets were skipped; at `0.15`, every
+target removes at least one filter.
 
 ## Project Structure
 
@@ -194,7 +192,7 @@ The script:
 - validates sampled labels (5 fields, class IDs 0 to 79) before training
 - redirects Ultralytics label caches to `/kaggle/working/label_caches` so
   `/kaggle/input` is never written to
-- pulls `Anahia/yolo26n_pruned` from Hugging Face
+- pulls `yolo26n_c3k2_pruned_015.pt` from `Anahia/yolo26n_pruned` and verifies its SHA and parameter count
 - trains the loaded pruned module directly, bypassing the `model.yaml` rebuild
   that would otherwise reconstruct the unpruned architecture
 - trains for `EPOCHS` epochs in `SESSION_EPOCHS` chunks and writes

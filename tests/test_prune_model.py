@@ -10,8 +10,8 @@ from src.prune_model import (
 )
 
 
-def test_default_ratio_is_005() -> None:
-    assert DEFAULT_RATIO == 0.05
+def test_default_ratio_is_015() -> None:
+    assert DEFAULT_RATIO == 0.15
 
 
 def test_default_scope_is_c3k2_internal() -> None:

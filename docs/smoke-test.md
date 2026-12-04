@@ -4,7 +4,7 @@
 
 This report includes the earlier uniform-artifact failure. The 0.15 smoke
 result is in “0.15 smoke result” below. The project has since moved to C3k2
-internal pruning; the next smoke target is the C3k2 0.05 artifact.
+internal pruning; the next smoke target is the C3k2 0.15 artifact.
 
 The original smoke test ran end-to-end (5 epochs, val2017 used as both train and val) and the training loop is healthy: losses decreased and mAP50 rose monotonically every epoch.
 
@@ -14,9 +14,9 @@ The HuggingFace artifact used for the original smoke test was correct: it is byt
 
 ## Current artifact
 
-`src/fine_tuning.py` pulls the depth + L1 boundary artifact at ratio 0.15. It keeps the filename `yolo26n_pruned.pt`, with 2,391,142 unfused parameters (2,242,841 fused) at 5.2 GFLOPs. It scores mAP50 0.3315 on coco8 and is byte-identical to the local file (sha256 `d823c7b5…`, HF commit `f2deafe`). The previous depth 0.10 artifact had 2,447,937 unfused parameters. The 0.15 smoke result below remains the reference baseline.
+Both fine-tuning scripts now pull the C3k2 Stage A artifact, `yolo26n_c3k2_pruned_015.pt`, from `Anahia/yolo26n_pruned`. It has 2,514,276 unfused parameters, a 2.25% reduction, and SHA256 `2b8916e7…625e`. Untuned coco8 mAP50 is 0.7881 and mAP50-95 is 0.5494. Coco8 has only 4 validation images and 17 instances, so this is a sanity check, not a generalization result.
 
-`src/fine_tuning_smoke.py` now pulls the C3k2 Stage A artifact, `yolo26n_c3k2_pruned_005.pt`, from `Anahia/yolo26n_pruned`. It has 2,554,970 unfused parameters, a 0.67% reduction, and writes `/content/yolo26n_c3k2_pruned_005_smoke_finetuned.pt`. Untuned coco8 mAP50 is 0.9261 and mAP50-95 is 0.6294. Coco8 has only 4 validation images and 17 instances, so this is a sanity check, not a generalization result.
+`src/fine_tuning_smoke.py` writes `/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt` and runs 10 epochs. `src/fine_tuning.py` keeps the 30-epoch Kaggle plan in 10-epoch sessions. The earlier boundary 0.15 smoke result below remains a reference baseline.
 
 ## 0.15 smoke result
 
@@ -38,7 +38,7 @@ run uses held-out val2017.
 
 ## Colab sync
 
-There is no tracked `.ipynb`; `src/fine_tuning_smoke.py` is the source of truth. Before rerunning, replace the Colab notebook cells with the current file. The current file uses `DetectionTrainer` and assigns `trainer.model = model.model`; it does not call `model.train(...)`. Its output path is `/content/yolo26n_c3k2_pruned_005_smoke_finetuned.pt`.
+There is no tracked `.ipynb`; `src/fine_tuning_smoke.py` is the source of truth. Before rerunning, replace the Colab notebook cells with the current file. The current file uses `DetectionTrainer` and assigns `trainer.model = model.model`; it does not call `model.train(...)`. Its output path is `/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt`.
 
 More epochs will not help until the rebuild is bypassed.
 
@@ -104,9 +104,9 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 2. Done: parameter-count guard so a future yaml rebuild fails fast.
 3. Done: 5-epoch val2017 smoke on the 0.15 boundary artifact.
 4. Done: keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
-5. Next: run the 5-epoch val2017 smoke on the C3k2 0.05 artifact with `src/fine_tuning_smoke.py`.
-6. If recovery passes, sweep the internal ratio upward and compare accuracy per parameter against the boundary reference.
-7. If recovery fails, diagnose sensitive targets before any ratio sweep.
+5. Next: run the 5-epoch val2017 smoke on the C3k2 0.15 artifact with `src/fine_tuning_smoke.py`.
+6. If recovery passes, compare normal fine tuning with distillation on the 0.15 artifact.
+7. If recovery fails, diagnose sensitive targets before changing the pruning scope.
 8. Record final numbers in `docs/pruning-decisions.md`.
 
 ## Decision
@@ -114,11 +114,12 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 The 0.15 boundary run was the starting point, but its 7.04% reduction was not
 meaningful enough to justify the accuracy cost as the primary path. The project
 moved to C3k2 internal Bottleneck pruning. The next gate is the 5-epoch val2017
-smoke on the C3k2 0.05 artifact. No full COCO C3k2 run until that smoke passes.
+smoke on the C3k2 0.15 artifact. No full COCO C3k2 run until that smoke passes.
 
 ## Open questions
 
-- Does C3k2 0.05 recover after the smoke fine-tune?
+- Does C3k2 0.15 recover after the smoke fine-tune?
+- Does distillation recover more than normal fine tuning at 0.15?
 - How high can the internal ratio go before the minimum-zero guard skips too many targets?
 - Does internal pruning give better accuracy per parameter than boundary pruning?
 - Keep the trainer bypass as the supported fine-tuning path, or also make the pruning pipeline emit a pruned `model.yaml`? The latter is unreliable because C3k2 internal channels are pruned arbitrarily and cannot be reconstructed from the yaml alone.

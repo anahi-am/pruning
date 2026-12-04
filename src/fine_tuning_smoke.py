@@ -19,25 +19,25 @@ subprocess.run(
 from pathlib import Path
 
 import torch
+from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
 from ultralytics.models.yolo.detect import DetectionTrainer
 from ultralytics.utils import YAML
 from ultralytics.utils.checks import check_yaml
-from huggingface_hub import hf_hub_download
 
 WORK_DIR = Path("/content/datasets/coco_smoke")
 COCO_YAML = Path("/content/coco_smoke.yaml")
-OUTPUT_PATH = Path("/content/yolo26n_c3k2_pruned_005_smoke_finetuned.pt")
+OUTPUT_PATH = Path("/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt")
 SMOKE_METRICS_PATH = Path("/content/c3k2_smoke_metrics.json")
 RUN_PROJECT = Path("/content/runs/train")
-RUN_NAME = "smoke_finetune_c3k2_005"
+RUN_NAME = "smoke_finetune_c3k2_015"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
-MODEL_FILENAME = "yolo26n_c3k2_pruned_005.pt"
-EXPECTED_PARAMS = 2_554_970
-EXPECTED_SHA256 = "04200353bf49ada52ca0345b826a64c2a9d0a6f269dbc190e7d9e75a04c67a11"
+MODEL_FILENAME = "yolo26n_c3k2_pruned_015.pt"
+EXPECTED_PARAMS = 2_514_276
+EXPECTED_SHA256 = "2b8916e7f936069d9b9cf6ac9e5af097ab9f5100cf6d17f99edcb16f121d625e"
 
-EPOCHS = 5
+EPOCHS = 10
 IMAGE_SIZE = 640
 BATCH = 16
 DEVICE = 0
@@ -60,8 +60,8 @@ SANITY_MIN_MAP50 = 0.5
 # validation, not generalisation metrics.
 
 # %%
-import zipfile
 import urllib.request
+import zipfile
 
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -272,4 +272,4 @@ SMOKE_METRICS_PATH.write_text(json.dumps(metrics_report, indent=2) + "\n")
 print(f"Metrics written to {SMOKE_METRICS_PATH}")
 print()
 print("Smoke test complete. If mAP50 recovered against the baseline,")
-print("proceed to the C3k2 ratio sweep.")
+print("proceed to the held-out fine tuning and distillation comparison.")

@@ -12,6 +12,7 @@
 # last.pt checkpoint stored in the Hugging Face checkpoint repo.
 
 # %%
+import hashlib
 import os
 import shutil
 import subprocess
@@ -64,7 +65,9 @@ RUN_PROJECT = Path("/kaggle/working/runs/train")
 RUN_NAME = "pruned_finetune"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
-MODEL_FILENAME = "yolo26n_pruned.pt"
+MODEL_FILENAME = "yolo26n_c3k2_pruned_015.pt"
+EXPECTED_PARAMS = 2_514_276
+EXPECTED_SHA256 = "2b8916e7f936069d9b9cf6ac9e5af097ab9f5100cf6d17f99edcb16f121d625e"
 HF_CHECKPOINT_REPO_ID = "Anahia/yolo26n_pruned_finetuned"
 HF_CHECKPOINT_PRIVATE = True
 HF_TOKEN_SECRET = "HF_TOKEN"
@@ -91,7 +94,7 @@ AMP = True
 EXPECTED_CLASSES = 80
 LABEL_SAMPLE_SIZE = 200
 SANITY_DATA = "coco8.yaml"
-SANITY_MIN_MAP50 = 0.001
+SANITY_MIN_MAP50 = 0.5
 SPLITS = ("train", "val")
 ULTRALYTICS_SPLITS = ("train2017", "val2017")
 
@@ -482,10 +485,22 @@ if __name__ == "__main__":
         print(f"Resuming from {model_path}")
     else:
         model_path = str(_download_checkpoint(MODEL_REPO_ID, MODEL_FILENAME))
+        actual_sha256 = hashlib.sha256(Path(model_path).read_bytes()).hexdigest()
+        if actual_sha256 != EXPECTED_SHA256:
+            raise RuntimeError(
+                f"Artifact SHA256 mismatch: got {actual_sha256}, "
+                f"expected {EXPECTED_SHA256}"
+            )
         print(f"Loaded pruned model from {model_path}")
 
     model = YOLO(model_path)
-    print(f"Parameters: {sum(p.numel() for p in model.model.parameters()):,}")
+    loaded_params = sum(p.numel() for p in model.model.parameters())
+    if loaded_params != EXPECTED_PARAMS:
+        raise RuntimeError(
+            f"Artifact parameter mismatch: got {loaded_params:,}, "
+            f"expected {EXPECTED_PARAMS:,}"
+        )
+    print(f"Parameters: {loaded_params:,}")
 
     model.model.eval()
     with torch.no_grad():
