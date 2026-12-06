@@ -94,7 +94,7 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 - Step 2 (parameter-count guard) implemented: both scripts assert the trainer kept the loaded pruned model.
 - Step 3 (1-epoch coco8 check) passed on CPU with the earlier uniform artifact: the trainer kept 2,332,312 parameters, training completed, and `best.pt` validated as 2,180,062 fused parameters.
 - Step 4 (5-epoch val2017 smoke) passed on the 0.15 artifact: final mAP50 0.5567, mAP50-95 0.3850, fused 2,242,841; the bypass kept the pruned architecture.
-- Step 5 (optimizer) confirmed: `OPTIMIZER = "auto"`. The 0.15 reference run uses 30 epochs across 10-epoch sessions, `close_mosaic=4`, and `patience=7`.
+- Step 5 (optimizer): `optimizer="auto"` was replaced with explicit `AdamW`, `lr0=1e-4`, `warmup_epochs=1`, and `patience=15`. On full COCO the `auto` heuristic flips from AdamW (~1.2e-4) to MuSGD at lr=0.01 once iterations exceed 10,000, so it is unsafe for this run.
 - Step 6 (C3k2 smoke) and step 7 (full C3k2 decision and final numbers) remain.
 - Note: pretrained Ultralytics checkpoints load with `requires_grad=False` (`yolo26n.pt` is 0/366); the scripts now call `requires_grad_(True)` before training to avoid the trainer re-enabling every layer with a warning.
 
@@ -103,7 +103,7 @@ Verified at setup with the uniform artifact: the trainer keeps a `DetectionModel
 1. Done: `DetectionTrainer` bypass in `src/fine_tuning.py` and `src/fine_tuning_smoke.py`.
 2. Done: parameter-count guard so a future yaml rebuild fails fast.
 3. Done: 5-epoch val2017 smoke on the 0.15 boundary artifact.
-4. Done: keep `optimizer="auto"` so Ultralytics selects AdamW and the conservative LR. Do not switch to `AdamW` without also setting `lr0` explicitly, because the configured `lr0=0.001` is 8.4x the auto-selected rate.
+4. Done: use explicit `AdamW` with `lr0=1e-4` instead of `optimizer="auto"`. The `auto` heuristic only returns the conservative AdamW rate for runs under 10,000 iterations; full COCO is 54,990 iterations, so it selects MuSGD at lr=0.01 and ignores `lr0`, which made losses climb and mAP regress to the epoch-1 result.
 5. Next: run the 5-epoch val2017 smoke on the C3k2 0.15 artifact with `src/fine_tuning_smoke.py`.
 6. If recovery passes, compare normal fine tuning with distillation on the 0.15 artifact.
 7. If recovery fails, diagnose sensitive targets before changing the pruning scope.

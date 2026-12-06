@@ -79,16 +79,17 @@ UPLOAD_CHECKPOINTS = True
 CHECKPOINT_UPLOAD_PERIOD = 1
 EPOCHS = 30
 SESSION_EPOCHS = 10
-CLOSE_MOSAIC = 4
+CLOSE_MOSAIC = 7
 IMAGE_SIZE = 640
 BATCH = 16
 DEVICE = 0
 WORKERS = 2
-LR0 = 0.001
+LR0 = 1e-4
 LRF = 0.01
-OPTIMIZER = "auto"
-WARMUP_EPOCHS = 3
-PATIENCE = 7
+OPTIMIZER = "AdamW"
+WARMUP_EPOCHS = 1
+WARMUP_BIAS_LR = 0.0
+PATIENCE = 15
 AMP = True
 
 EXPECTED_CLASSES = 80
@@ -528,6 +529,7 @@ if __name__ == "__main__":
             "lrf": LRF,
             "optimizer": OPTIMIZER,
             "warmup_epochs": WARMUP_EPOCHS,
+            "warmup_bias_lr": WARMUP_BIAS_LR,
             "patience": PATIENCE,
             "amp": AMP,
             "project": str(RUN_PROJECT),

@@ -190,7 +190,8 @@ artifact. It must run before any full COCO run.
 ## Next decision: establish the 0.15 held-out baseline first
 
 Run the full Kaggle fine-tune on the 0.15 artifact before adding more pruning
-variables. The run uses 30 epochs across 10-epoch sessions, `close_mosaic=4`,
-`patience=7`, `optimizer="auto"`, and held-out val2017. This establishes a clean
+variables. The run uses 30 epochs across 10-epoch sessions, `close_mosaic=7`,
+`patience=15`, explicit `AdamW` with `lr0=1e-4` and `warmup_epochs=1`, and
+held-out val2017. This establishes a clean
 baseline for the current pipeline. C3k2 Stage A should be evaluated against that
 baseline, not mixed into the first full run.

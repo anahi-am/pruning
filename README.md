@@ -213,7 +213,8 @@ Notes:
 
 - `/kaggle/input` is read only. The script redirects Ultralytics label caches to
   `/kaggle/working/label_caches` so labels are scanned once and reused
-- the run targets 30 epochs total with `close_mosaic=4` and `patience=7`
+- the run targets 30 epochs total with `close_mosaic=7` and `patience=15`
+- training uses explicit `AdamW` at `lr0=1e-4` with `warmup_epochs=1`; `optimizer="auto"` is avoided because on full COCO it switches to `MuSGD` at lr=0.01 and ignores `lr0`
 - each session stops after `SESSION_EPOCHS=10` epochs, so the run fits in three
   Kaggle sessions
 - the first session uses `RESUME=False`. On later sessions set `RESUME=True` so
