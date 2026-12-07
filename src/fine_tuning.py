@@ -1,43 +1,26 @@
 # %% [markdown]
-# # Fine-Tuning the Pruned YOLO Model on Full COCO
-# Run this notebook in Kaggle with a GPU and Internet enabled.
+# # Fine-Tuning the Pruned YOLO Model on Full COCO with Modal
+# Run this as a Modal app with a GPU: `uv run modal run --detach src/fine_tuning.py`.
 #
-# The three code cells below are the full workflow:
-# 1. install and import
-# 2. prepare the dataset, load the pruned checkpoint, and sanity check
-# 3. train, save, reload, and evaluate
+# The workflow:
+# 1. create the Modal secret `huggingface` containing an HF_TOKEN
+# 2. download COCO once into the `/work` volume and build the YOLO layout
+# 3. load the pruned checkpoint, sanity check, and train for 30 epochs
+# 4. upload last.pt and best.pt to Hugging Face after every epoch
 #
-# The run targets 30 epochs in 10-epoch sessions. The first session uses
-# RESUME=False. On later sessions set RESUME=True to continue from the
-# last.pt checkpoint stored in the Hugging Face checkpoint repo.
+# A single Modal function runs all 30 epochs (24h max). If it hits the timeout,
+# set RESUME=True to continue from the last.pt stored in the Hugging Face repo.
 
 # %%
 import hashlib
 import os
 import shutil
-import subprocess
-import sys
 from dataclasses import dataclass
-from functools import wraps
 from pathlib import Path
 
-if Path("/kaggle").is_dir():
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "-q",
-            "ultralytics",
-            "huggingface_hub",
-        ],
-        check=True,
-    )
-
+import modal
 import torch
 from ultralytics import YOLO
-from ultralytics.data.dataset import YOLODataset
 from ultralytics.models.yolo.detect import DetectionTrainer
 from ultralytics.nn.tasks import load_checkpoint
 
@@ -49,19 +32,15 @@ from ultralytics.utils import YAML
 from ultralytics.utils.checks import check_yaml
 from ultralytics.utils.downloads import download
 
-KAGGLE_INPUT_DIR = Path("/kaggle/input")
-COCO_INPUT_DIR = (
-    KAGGLE_INPUT_DIR
-    / "datasets"
-    / "alifshahariar"
-    / "ms-coco-2017-dataset-yolo-format"
-    / "coco"
-)
-WORK_DATASET_DIR = Path("/kaggle/working/datasets/coco")
-LABEL_CACHE_DIR = Path("/kaggle/working/label_caches")
-COCO_YAML = Path("/kaggle/working/coco_finetune.yaml")
-OUTPUT_PATH = Path("/kaggle/working/yolo26n_pruned_finetuned.pt")
-RUN_PROJECT = Path("/kaggle/working/runs/train")
+MODAL_ROOT = Path("/work")
+INPUT_ROOT = MODAL_ROOT / "datasets"
+WORKING_DIR = MODAL_ROOT / "working"
+COCO_INPUT_DIR = INPUT_ROOT / "coco"
+
+WORK_DATASET_DIR = WORKING_DIR / "datasets/coco"
+COCO_YAML = WORKING_DIR / "coco_finetune.yaml"
+OUTPUT_PATH = WORKING_DIR / "yolo26n_pruned_finetuned.pt"
+RUN_PROJECT = WORKING_DIR / "runs/train"
 RUN_NAME = "pruned_finetune"
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
@@ -74,11 +53,20 @@ HF_TOKEN_SECRET = "HF_TOKEN"
 CHECKPOINT_LAST = "last.pt"
 CHECKPOINT_BEST = "best.pt"
 
+MODAL_APP_NAME = "yolo-finetune"
+MODAL_VOLUME_NAME = "yolo-finetune"
+MODAL_SECRET_NAME = "huggingface"
+MODAL_GPU = "L4"
+MODAL_TIMEOUT = 86_400
+MODAL_CPU = 8
+MODAL_MEMORY = 32_768
+MODAL_PYTHON_VERSION = "3.12"
+MODAL_ULTRALYTICS_VERSION = "8.4.215"
+
 RESUME = False
 UPLOAD_CHECKPOINTS = True
 CHECKPOINT_UPLOAD_PERIOD = 1
 EPOCHS = 30
-SESSION_EPOCHS = 10
 CLOSE_MOSAIC = 7
 IMAGE_SIZE = 640
 BATCH = 16
@@ -226,6 +214,50 @@ def resolve_dataset_layout(input_dir: Path, work_dir: Path) -> DatasetLayout:
     )
 
 
+def ensure_coco_dataset() -> None:
+    images = {ultra: COCO_INPUT_DIR / "images" / ultra for ultra in ULTRALYTICS_SPLITS}
+    labels = {ultra: COCO_INPUT_DIR / "labels" / ultra for ultra in ULTRALYTICS_SPLITS}
+
+    missing_images = [ultra for ultra, path in images.items() if not path.is_dir()]
+    missing_labels = [ultra for ultra, path in labels.items() if not path.is_dir()]
+    if missing_images or missing_labels:
+        COCO_INPUT_DIR.mkdir(parents=True, exist_ok=True)
+        if missing_labels:
+            download(
+                [f"{ASSETS_URL}/coco2017labels.zip"],
+                dir=COCO_INPUT_DIR.parent,
+                delete=True,
+                exist_ok=True,
+            )
+        if missing_images:
+            image_urls = {
+                "train2017": "http://images.cocodataset.org/zips/train2017.zip",
+                "val2017": "http://images.cocodataset.org/zips/val2017.zip",
+            }
+            download(
+                [image_urls[ultra] for ultra in missing_images],
+                dir=COCO_INPUT_DIR / "images",
+                threads=3,
+                delete=True,
+                exist_ok=True,
+            )
+
+    for split, ultra in zip(SPLITS, ULTRALYTICS_SPLITS):
+        images_link = COCO_INPUT_DIR / split / "images"
+        labels_link = COCO_INPUT_DIR / split / "labels"
+        images_link.parent.mkdir(parents=True, exist_ok=True)
+        for link, target in (
+            (images_link, images[ultra]),
+            (labels_link, labels[ultra]),
+        ):
+            if link.is_symlink():
+                link.unlink()
+            if not link.exists():
+                link.symlink_to(target, target_is_directory=True)
+
+    volume.commit()
+
+
 def validate_labels(label_dir: Path, split: str) -> tuple[int, int]:
     files = list(label_dir.glob("*.txt"))[:LABEL_SAMPLE_SIZE]
     if not files:
@@ -278,52 +310,6 @@ def build_dataset_config(
     return config
 
 
-def _ensure_writable_dir(path: Path) -> None:
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-        probe = path / ".write_test"
-        probe.touch()
-        probe.unlink()
-    except OSError as exc:
-        raise RuntimeError(f"Cache directory {path} is not writable: {exc}") from exc
-    print(f"Cache directory is writable: {path}")
-
-
-def redirect_label_cache_to_working() -> None:
-    if not hasattr(YOLODataset, "_load_or_scan_cache"):
-        raise RuntimeError(
-            "This Ultralytics version does not expose YOLODataset._load_or_scan_cache"
-        )
-
-    _ensure_writable_dir(LABEL_CACHE_DIR)
-
-    if getattr(YOLODataset, "_writable_cache_patch", False):
-        return
-
-    original = YOLODataset._load_or_scan_cache
-
-    @wraps(original)
-    def _load_or_scan_cache(self, cache_path, cache_hash):
-        cache_path = Path(cache_path)
-        try:
-            relative = cache_path.relative_to(KAGGLE_INPUT_DIR)
-        except ValueError:
-            return original(self, cache_path, cache_hash)
-
-        writable_path = LABEL_CACHE_DIR / relative
-        try:
-            writable_path.parent.mkdir(parents=True, exist_ok=True)
-            return original(self, writable_path, cache_hash)
-        except Exception as exc:
-            raise RuntimeError(
-                f"Label cache preparation failed at {writable_path}: {exc}"
-            ) from exc
-
-    YOLODataset._load_or_scan_cache = _load_or_scan_cache
-    YOLODataset._writable_cache_patch = True
-    print(f"Label caches redirected to {LABEL_CACHE_DIR}")
-
-
 def sanity_check_model(model: YOLO) -> float:
     metrics = model.val(
         data=SANITY_DATA,
@@ -341,17 +327,7 @@ def sanity_check_model(model: YOLO) -> float:
 
 
 def _hf_token() -> str | None:
-    token = os.environ.get("HF_TOKEN")
-    if token:
-        return token
-    try:
-        from kaggle_secrets import UserSecretsClient
-    except ImportError:
-        return None
-    try:
-        return UserSecretsClient().get_secret(HF_TOKEN_SECRET)
-    except Exception:  # noqa: BLE001
-        return None
+    return os.environ.get(HF_TOKEN_SECRET)
 
 
 def _hf_api():
@@ -361,7 +337,7 @@ def _hf_api():
     if not token:
         raise RuntimeError(
             f"HF_TOKEN is required to upload checkpoints. "
-            f"Add the Kaggle secret {HF_TOKEN_SECRET}"
+            f"Add the Modal secret {MODAL_SECRET_NAME}"
         )
     api = HfApi(token=token)
     api.create_repo(
@@ -442,15 +418,6 @@ def _upload_checkpoints(api, trainer) -> None:
             print(f"Checkpoint upload failed for {filename}: {exc}")
 
 
-def _stop_after_session(trainer) -> None:
-    if SESSION_EPOCHS <= 0:
-        return
-    completed = trainer.epoch + 1 - trainer.start_epoch
-    if completed >= SESSION_EPOCHS:
-        trainer.stop = True
-        print(f"Stopping session after {completed} epochs")
-
-
 class PrunedDetectionTrainer(DetectionTrainer):
     def setup_model(self):
         if isinstance(self.model, torch.nn.Module):
@@ -464,7 +431,10 @@ class PrunedDetectionTrainer(DetectionTrainer):
 
 
 # %%
-if __name__ == "__main__":
+def run_fine_tuning() -> None:
+    WORKING_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_coco_dataset()
+
     layout = resolve_dataset_layout(COCO_INPUT_DIR, WORK_DATASET_DIR)
     print(f"Using dataset root {layout.data_root}")
 
@@ -476,8 +446,6 @@ if __name__ == "__main__":
     for split in SPLITS:
         lowest, highest = validate_labels(layout.label_dirs[split], split)
         print(f"{split} class ids: {lowest} to {highest}")
-
-    redirect_label_cache_to_working()
 
     hf_api = _hf_api() if UPLOAD_CHECKPOINTS else None
 
@@ -511,10 +479,6 @@ if __name__ == "__main__":
     sanity_map50 = sanity_check_model(model)
     print(f"Sanity check passed: mAP50 {sanity_map50:.3f} on {SANITY_DATA}")
 
-# %%
-if __name__ == "__main__":
-    redirect_label_cache_to_working()
-
     trainer = PrunedDetectionTrainer(
         overrides={
             "model": model_path,
@@ -538,8 +502,10 @@ if __name__ == "__main__":
             "resume": model_path if RESUME else False,
         }
     )
-    trainer.add_callback("on_train_epoch_end", _stop_after_session)
-    trainer.add_callback("on_model_save", lambda t: _upload_checkpoints(hf_api, t))
+    trainer.add_callback(
+        "on_model_save",
+        lambda t: (_upload_checkpoints(hf_api, t), volume.commit()),
+    )
 
     if RESUME:
         trainer.train()
@@ -585,3 +551,46 @@ if __name__ == "__main__":
     )
     print(f"mAP50: {metrics.box.map50:.4f}")
     print(f"mAP50_95: {metrics.box.map:.4f}")
+
+
+app = modal.App(MODAL_APP_NAME)
+
+image = (
+    modal.Image.debian_slim(python_version=MODAL_PYTHON_VERSION)
+    .apt_install("libgl1", "libglib2.0-0", "ffmpeg")
+    .uv_pip_install(
+        "torch",
+        "torchvision",
+        f"ultralytics=={MODAL_ULTRALYTICS_VERSION}",
+        "huggingface_hub",
+    )
+    .env(
+        {
+            "YOLO_CONFIG_DIR": str(MODAL_ROOT / "working" / "ultralytics"),
+            "MPLBACKEND": "Agg",
+        }
+    )
+)
+
+volume = modal.Volume.from_name(
+    MODAL_VOLUME_NAME, create_if_missing=True, version=2
+)
+
+
+@app.function(
+    image=image,
+    gpu=MODAL_GPU,
+    timeout=MODAL_TIMEOUT,
+    volumes={str(MODAL_ROOT): volume},
+    secrets=[modal.Secret.from_name(MODAL_SECRET_NAME)],
+    cpu=MODAL_CPU,
+    memory=MODAL_MEMORY,
+)
+def train() -> None:
+    run_fine_tuning()
+    volume.commit()
+
+
+@app.local_entrypoint()
+def main() -> None:
+    print(f"Training run spawned: {train.spawn().object_id}")
