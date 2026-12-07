@@ -220,40 +220,29 @@ def ensure_coco_dataset() -> None:
 
     missing_images = [ultra for ultra, path in images.items() if not path.is_dir()]
     missing_labels = [ultra for ultra, path in labels.items() if not path.is_dir()]
-    if missing_images or missing_labels:
-        COCO_INPUT_DIR.mkdir(parents=True, exist_ok=True)
-        if missing_labels:
-            download(
-                [f"{ASSETS_URL}/coco2017labels.zip"],
-                dir=COCO_INPUT_DIR.parent,
-                delete=True,
-                exist_ok=True,
-            )
-        if missing_images:
-            image_urls = {
-                "train2017": "http://images.cocodataset.org/zips/train2017.zip",
-                "val2017": "http://images.cocodataset.org/zips/val2017.zip",
-            }
-            download(
-                [image_urls[ultra] for ultra in missing_images],
-                dir=COCO_INPUT_DIR / "images",
-                threads=3,
-                delete=True,
-                exist_ok=True,
-            )
+    if not (missing_images or missing_labels):
+        return
 
-    for split, ultra in zip(SPLITS, ULTRALYTICS_SPLITS):
-        images_link = COCO_INPUT_DIR / split / "images"
-        labels_link = COCO_INPUT_DIR / split / "labels"
-        images_link.parent.mkdir(parents=True, exist_ok=True)
-        for link, target in (
-            (images_link, images[ultra]),
-            (labels_link, labels[ultra]),
-        ):
-            if link.is_symlink():
-                link.unlink()
-            if not link.exists():
-                link.symlink_to(target, target_is_directory=True)
+    COCO_INPUT_DIR.mkdir(parents=True, exist_ok=True)
+    if missing_labels:
+        download(
+            [f"{ASSETS_URL}/coco2017labels.zip"],
+            dir=COCO_INPUT_DIR.parent,
+            delete=True,
+            exist_ok=True,
+        )
+    if missing_images:
+        image_urls = {
+            "train2017": "http://images.cocodataset.org/zips/train2017.zip",
+            "val2017": "http://images.cocodataset.org/zips/val2017.zip",
+        }
+        download(
+            [image_urls[ultra] for ultra in missing_images],
+            dir=COCO_INPUT_DIR / "images",
+            threads=3,
+            delete=True,
+            exist_ok=True,
+        )
 
     volume.commit()
 
