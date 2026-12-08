@@ -54,6 +54,42 @@ Full per-epoch rows, curves, and confusion matrices are in
 `reports/finetune/pruned_finetune/` and in the Modal volume at
 `/work/working/runs/train/pruned_finetune/`.
 
+## Parameter and compute reduction
+
+There are two parameter counts, and they differ:
+
+- **Unfused** is what the pruning code measures; the reduction percentages
+  elsewhere in this file use it.
+- **Fused** folds batch-norm into the neighboring convolutions. It is the size
+  the exported checkpoint and the runtime actually use, and GFLOPs are measured
+  on the fused model at 640x640.
+
+| artifact | scope | ratio | unfused params | fused params | removed (unfused) | reduction (unfused) | GFLOPs |
+|---|---|---|---|---|---|---|---|
+| `yolo26n.pt` (original) | none | 0 | 2,572,280 | 2,408,932 | — | 0% | 5.5 |
+| `yolo26n_pruned.pt` | boundary | 0.15 | 2,391,142 | 2,242,841 | 181,138 | 7.04% | 5.2 |
+| C3k2 Stage A | c3k2 | 0.05 | 2,554,970 | 2,391,637 | 17,310 | 0.67% | 5.5 |
+| `yolo26n_c3k2_pruned_015.pt` | c3k2 | 0.15 | 2,514,276 | 2,350,986 | 58,004 | 2.25% | 5.4 |
+
+Measured against the fused original, the compute saving is smaller than the
+parameter saving:
+
+| artifact | fused params removed | fused reduction | GFLOPs |
+|---|---|---|---|
+| boundary 0.15 | 166,091 | 6.90% | 5.48 to 5.19 (-5.3%) |
+| C3k2 0.05 | 17,295 | 0.72% | 5.48 to 5.46 (-0.4%) |
+| C3k2 0.15 | 57,946 | 2.41% | 5.48 to 5.40 (-1.5%) |
+
+What this means:
+
+- Boundary 0.15 is the only configuration that removes a meaningful amount of
+  compute (about 5%), and it pays for that with the coco8 accuracy collapse
+  (0.3315 untuned).
+- C3k2 0.15 is a small compression: about 2.4% of fused parameters and 1.5% of
+  GFLOPs. Its value is accuracy retained per parameter removed, not raw size.
+- C3k2 0.05 barely changes the fused model (0.7% parameters, 0.4% GFLOPs), so it
+  is effectively a control.
+
 ## Comparison with boundary (external) pruning
 
 Boundary pruning (`scope="boundary"`) prunes outer convolutions. C3k2 internal
@@ -86,6 +122,28 @@ Important limitation: the final held-out full COCO run exists only for C3k2
 0.15. Boundary pruning was never evaluated on full COCO `val2017` with held-out
 data, so there is no direct full-COCO boundary versus internal comparison. The
 boundary numbers above are coco8 sanity checks.
+
+## Does this prove C3k2 0.15 is the best configuration?
+
+No. The evidence supports C3k2 0.15 as a safe, fully validated operating point,
+not as a proven optimum:
+
+- It is the only configuration evaluated end to end on held-out full COCO
+  `val2017`, and it is healthy after fine-tuning (0.5565 mAP50, 0.3944 mAP50-95).
+- On coco8 it retains far more accuracy than boundary pruning at a comparable or
+  smaller parameter reduction (0.7881 versus 0.3315 untuned at 0.15; 0.7881
+  versus 0.4529 against boundary 0.10), which is why internal pruning replaced
+  boundary pruning.
+- But internal ratios 0.05 and 0.10 were not run on full COCO, and boundary was
+  not run on held-out full COCO at all. So internal 0.05, 0.10, and 0.15 cannot
+  be ranked by held-out accuracy, and boundary versus internal cannot be
+  compared on the same held-out benchmark.
+
+Proving the best betting point requires a full-COCO internal sweep (0.05, 0.10,
+0.15, 0.20) plus at least one boundary arm on the same held-out protocol, ranked
+by accuracy per fused parameter or per GFLOP. Until then, 0.15 is a defensible
+choice backed by coco8 screening and one strong held-out result, not a
+demonstrated optimum.
 
 ## Pruning sweep on coco8
 
@@ -158,6 +216,27 @@ The 5-epoch boundary 0.15 mAP50 (0.5567) is numerically close to the final C3k2
 0.15 held-out mAP50 (0.5565), but the protocols are different (train=val versus
 held-out, 5 versus 30 epochs, different Ultralytics version), so they should not
 be compared.
+
+## Experiment coverage
+
+Every experiment with recorded numbers appears above. This table also lists the
+gaps, so the claims are not read as broader than the evidence.
+
+| experiment | run | evaluation set |
+|---|---|---|
+| Uniform ratio sweep (0.01, 0.05, 0.10, 0.30), L1, before/after SPPF fix | yes | coco8, untuned |
+| Scoring comparison (l1, bn, bn_l1) at 0.05 and 0.10 | yes | coco8, 1-epoch |
+| Layer allocation (uniform vs depth) at 0.05 and 0.10 | yes | coco8, 1-epoch |
+| Depth ratio sweep (0.10, 0.15, 0.20, 0.25, 0.30) | yes | coco8, untuned |
+| Boundary 0.15 smoke fine-tune, 5 epochs, train=val | yes (historical) | val2017, train=val |
+| Uniform-artifact 5-epoch smoke before the trainer bypass (invalid, mAP50 0.00192) | yes (historical) | val2017, train=val |
+| C3k2 internal 0.05 | yes | coco8 only |
+| C3k2 internal 0.15 | yes | coco8 + held-out full COCO (30 epochs) |
+| C3k2 internal 0.10 | no | — |
+| C3k2 internal ratio sweep on full COCO | no (only 0.15) | — |
+| Boundary on held-out full COCO | no | — |
+| Original unpruned `yolo26n.pt` on full COCO `val2017` | no | — |
+| Distillation recovery | no | — |
 
 ## What these numbers do and do not show
 
