@@ -139,7 +139,7 @@ pruning/
 │   ├── dependency_graph.py# Architectural dependency mapping
 │   ├── mask_generator.py  # Synchronized mask creation and layer ratios
 │   ├── apply_masks.py     # Weight surgery and BatchNorm sync
-│   ├── fine_tuning.py     # Kaggle fine-tuning script
+│   ├── fine_tuning.py     # Modal fine-tuning pipeline
 │   ├── fine_tuning_smoke.py # Colab smoke test
 │   └── evaluate_model.py  # Colab-ready evaluation script
 ├── docs/
@@ -165,63 +165,92 @@ The script pulls the original model from Ultralytics and the pruned checkpoint
 from [Anahia/yolo26n_pruned](https://huggingface.co/Anahia/yolo26n_pruned) automatically.
 No manual uploads required.
 
-## Fine-Tuning on Kaggle
+## Fine-Tuning on Modal
 
-The pruned checkpoint can be fine-tuned on full COCO with `src/fine_tuning.py`.
+`src/fine_tuning.py` fine-tunes the pruned checkpoint on the full COCO
+`train2017` split (118k images) and evaluates on the full `val2017` split
+(5,000 images) on a Modal L4 GPU.
 
-1. Create a Kaggle notebook with a GPU accelerator and Internet enabled
-2. Add the dataset `alifshahariar/ms-coco-2017-dataset-yolo-format` via Add Input
-3. Add a Kaggle secret named `HF_TOKEN` with write access to Hugging Face
-4. Paste the contents of `src/fine_tuning.py` into the notebook and run the cells in order
+One-time setup:
 
-The dataset is already in YOLO format and mounts at
-`/kaggle/input/datasets/alifshahariar/ms-coco-2017-dataset-yolo-format/coco`:
-
+```bash
+uv add --dev modal
+uv run modal setup
+uv run modal secret create huggingface HF_TOKEN=hf_xxx
 ```
-train/
-  images/
-  labels/
-val/
-  images/
-  labels/
+
+Run:
+
+```bash
+uv run modal run --detach src/fine_tuning.py
 ```
 
 The script:
 
-- builds `/kaggle/working/coco_finetune.yaml` from the dataset layout
-- validates sampled labels (5 fields, class IDs 0 to 79) before training
-- redirects Ultralytics label caches to `/kaggle/working/label_caches` so
-  `/kaggle/input` is never written to
-- pulls `yolo26n_c3k2_pruned_015.pt` from `Anahia/yolo26n_pruned` and verifies its SHA and parameter count
+- creates the `yolo-finetune` Modal volume and downloads COCO `train2017` and
+  `val2017` into it once
+- pulls `yolo26n_c3k2_pruned_015.pt` from `Anahia/yolo26n_pruned` and verifies
+  its SHA256 and 2,514,276 parameter count
 - trains the loaded pruned module directly, bypassing the `model.yaml` rebuild
-  that would otherwise reconstruct the unpruned architecture
-- trains for `EPOCHS` epochs in `SESSION_EPOCHS` chunks and writes
-  `/kaggle/working/yolo26n_pruned_finetuned.pt`
+  that would reconstruct the unpruned architecture
+- trains 30 epochs with `close_mosaic=7`, `patience=15`, and explicit `AdamW`
+  at `lr0=1e-4` with `warmup_epochs=1`
 - uploads `last.pt` and `best.pt` to `Anahia/yolo26n_pruned_finetuned` after
-  each epoch
-- runs `val()` on the fine-tuned checkpoint
+  every epoch and commits the volume
+- saves and uploads the final stripped model as
+  `yolo26n_pruned_finetuned.pt`
+- evaluates the final model on the full `val2017` split
 
 Outputs:
 
-- `/kaggle/working/runs/train/pruned_finetune/weights/last.pt`
-- `/kaggle/working/runs/train/pruned_finetune/weights/best.pt`
-- `/kaggle/working/yolo26n_pruned_finetuned.pt`
-- `Anahia/yolo26n_pruned_finetuned/last.pt`
 - `Anahia/yolo26n_pruned_finetuned/best.pt`
+- `Anahia/yolo26n_pruned_finetuned/last.pt`
+- `Anahia/yolo26n_pruned_finetuned/yolo26n_pruned_finetuned.pt`
+- Modal volume `yolo-finetune`: `/work/working/runs/train/pruned_finetune/`
+  (curves, `results.csv`, weights) and
+  `/work/working/yolo26n_pruned_finetuned.pt`
 
-Notes:
+The job runs detached, so the local machine can disconnect. The function
+timeout is 24h; if a run does not finish, set `RESUME=True` and rerun to
+continue from `last.pt`.
 
-- `/kaggle/input` is read only. The script redirects Ultralytics label caches to
-  `/kaggle/working/label_caches` so labels are scanned once and reused
-- the run targets 30 epochs total with `close_mosaic=7` and `patience=15`
-- training uses explicit `AdamW` at `lr0=1e-4` with `warmup_epochs=1`; `optimizer="auto"` is avoided because on full COCO it switches to `MuSGD` at lr=0.01 and ignores `lr0`
-- each session stops after `SESSION_EPOCHS=10` epochs, so the run fits in three
-  Kaggle sessions
-- the first session uses `RESUME=False`. On later sessions set `RESUME=True` so
-  the script downloads `last.pt` from Hugging Face and continues the same run
-- if the HF secret or upload is unavailable, set `UPLOAD_CHECKPOINTS=False` for
-  a local-only run
-- if the label check fails, the dataset class IDs do not match the 80 class COCO order
+Pull the training curves and metrics locally with:
+
+```bash
+uv run modal volume get yolo-finetune \
+  /working/runs/train/pruned_finetune ./reports/finetune
+```
+
+### Fine-Tuning Results
+
+Full COCO `val2017` (5,000 images, 36,335 instances), same settings for both
+models:
+
+| model                         | P      | R      | mAP50  | mAP50-95 |
+|-------------------------------|--------|--------|--------|----------|
+| `yolo26n_c3k2_pruned_015.pt`  | 0.5576 | 0.3876 | 0.4133 | 0.2596   |
+| `yolo26n_pruned_finetuned.pt` | 0.6543 | 0.5165 | 0.5565 | 0.3944   |
+| change                        | +0.0967| +0.1289| +0.1432 (+34.6%) | +0.1348 (+51.9%) |
+
+Epoch progression on `val2017` (best checkpoint at epoch 23):
+
+| epoch | mAP50  | mAP50-95 |
+|-------|--------|----------|
+| 1     | 0.5295 | 0.3686   |
+| 5     | 0.5470 | 0.3858   |
+| 10    | 0.5531 | 0.3913   |
+| 15    | 0.5552 | 0.3929   |
+| 20    | 0.5560 | 0.3937   |
+| 23    | 0.5564 | 0.3942   |
+| 24    | 0.5553 | 0.3936   |
+| 30    | 0.5543 | 0.3930   |
+
+Accuracy plateaus around epochs 17-23; the best checkpoint is epoch 23. Mosaic
+closes for the final 7 epochs (epoch 24 onward).
+
+COCO `test2017` has no public labels, so it cannot be scored locally; official
+test scores require the COCO evaluation server. `val2017` is the standard
+held-out evaluation split.
 
 ## Tests
 
