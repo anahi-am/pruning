@@ -42,6 +42,7 @@ COCO_YAML = WORKING_DIR / "coco_finetune.yaml"
 OUTPUT_PATH = WORKING_DIR / "yolo26n_pruned_finetuned.pt"
 RUN_PROJECT = WORKING_DIR / "runs/train"
 RUN_NAME = "pruned_finetune"
+YOLO_CONFIG_DIR = (WORKING_DIR / "ultralytics").as_posix()
 
 MODEL_REPO_ID = "Anahia/yolo26n_pruned"
 MODEL_FILENAME = "yolo26n_c3k2_pruned_015.pt"
@@ -555,7 +556,7 @@ image = (
     )
     .env(
         {
-            "YOLO_CONFIG_DIR": str(MODAL_ROOT / "working" / "ultralytics"),
+            "YOLO_CONFIG_DIR": YOLO_CONFIG_DIR,
             "MPLBACKEND": "Agg",
         }
     )
@@ -570,7 +571,7 @@ volume = modal.Volume.from_name(
     image=image,
     gpu=MODAL_GPU,
     timeout=MODAL_TIMEOUT,
-    volumes={str(MODAL_ROOT): volume},
+    volumes={MODAL_ROOT.as_posix(): volume},
     secrets=[modal.Secret.from_name(MODAL_SECRET_NAME)],
     cpu=MODAL_CPU,
     memory=MODAL_MEMORY,
