@@ -152,7 +152,8 @@ pruning/
 
 ## Benchmarks
 
-See docs/pruning-decisions.md for the pruning ratio decision log
+See docs/metrics.md for pruning and fine-tuning results, and
+docs/pruning-decisions.md for the pruning ratio decision log
 
 ## Reproducing Results
 
