@@ -45,14 +45,17 @@ export function usePruneLens(
     setStatus(Object.fromEntries(models.map((model) => [model.id, 'waiting' as ModelStatus])))
 
     void (async () => {
-      const settled = await Promise.allSettled(models.map((model) => getSession(model.url)))
-      if (token !== tokenRef.current) return
-
-      const sessions = settled.map((result) => (result.status === 'fulfilled' ? result.value : null))
+      const sessions: (Awaited<ReturnType<typeof getSession>> | null)[] = []
       const sessionErrors: Record<string, string> = {}
-      settled.forEach((result, index) => {
-        if (result.status === 'rejected') sessionErrors[models[index].id] = String(result.reason)
-      })
+      for (const model of models) {
+        try {
+          sessions.push(await getSession(model.url))
+        } catch (cause) {
+          sessions.push(null)
+          sessionErrors[model.id] = String(cause)
+        }
+        if (token !== tokenRef.current) return
+      }
       if (Object.keys(sessionErrors).length > 0) setErrors((previous) => ({ ...previous, ...sessionErrors }))
       setStatus(
         Object.fromEntries(
