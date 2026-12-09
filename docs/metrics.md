@@ -20,13 +20,19 @@ Protocol: 30 epochs on `train2017` (118k images), held-out `val2017`,
 
 | model                              | params (unfused) | P      | R      | mAP50  | mAP50-95 |
 |------------------------------------|------------------|--------|--------|--------|----------|
+| `yolo26n.pt` (unpruned)            | 2,572,280        | 0.6580 | 0.5161 | 0.5627 | 0.4024   |
 | `yolo26n_c3k2_pruned_015.pt`       | 2,514,276        | 0.5576 | 0.3876 | 0.4133 | 0.2596   |
 | `yolo26n_pruned_finetuned.pt`      | 2,514,276        | 0.6543 | 0.5165 | 0.5565 | 0.3944   |
-| change                             | 0                | +0.0967| +0.1289| +0.1432 (+34.6%) | +0.1348 (+51.9%) |
+| change vs untuned                  | 0                | +0.0967| +0.1289| +0.1432 (+34.6%) | +0.1348 (+51.9%) |
 
-Fine-tuning improves every aggregate metric. mAP50-95 improves the most in
-relative terms (+51.9%), which means the boxes are also better localized, not
-just easier to detect at IoU 0.5.
+The unpruned row is the reference evaluated on the same held-out `val2017` split
+with the same loader, so it is directly comparable. Fine-tuning improves every
+aggregate metric over the untuned model. Relative to the unpruned baseline, the
+fine-tuned model recovers 98.9% of mAP50 (0.5565 vs 0.5627) and 98.0% of
+mAP50-95 (0.3944 vs 0.4024), leaving a small ~1 to 2% relative gap rather than
+zero loss. mAP50-95 improves the most over the untuned model in relative terms
+(+51.9%), which means the boxes are also better localized, not just easier to
+detect at IoU 0.5.
 
 Fused size for the fine-tuned model is 2,350,986 parameters and 5.4 GFLOPs.
 
@@ -235,16 +241,22 @@ gaps, so the claims are not read as broader than the evidence.
 | C3k2 internal 0.10 | no | — |
 | C3k2 internal ratio sweep on full COCO | no (only 0.15) | — |
 | Boundary on held-out full COCO | no | — |
-| Original unpruned `yolo26n.pt` on full COCO `val2017` | no | — |
+| Original unpruned `yolo26n.pt` on full COCO `val2017` | yes | val2017, held-out |
+| From-scratch control (same architecture, 30 epochs) | no | — |
+| Larger internal cut with a long fine-tune | no | — |
 | Distillation recovery | no | — |
 
 ## What these numbers do and do not show
 
 - The final C3k2 0.15 model is healthy after fine-tuning: 0.5565 mAP50 and
   0.3944 mAP50-95 on held-out `val2017`, up from 0.4133 and 0.2596 untuned.
-- The original unpruned `yolo26n.pt` was not measured on full COCO `val2017` in
-  this repo, only on coco8. Recovery relative to the unpruned full-COCO baseline
-  is therefore unknown and should not be claimed.
+- The original unpruned `yolo26n.pt` scores 0.5627 mAP50 and 0.4024 mAP50-95 on
+  the same held-out `val2017` split. The fine-tuned model recovers 98.9% and
+  98.0% of those values, so a small ~1 to 2% relative gap remains.
+- The safe removal was small (2.25%). A larger 7% cut (boundary 0.15) hurt
+  accuracy before fine-tuning (coco8 mAP50 0.3315). Larger internal cuts were not
+  tested with a long fine-tune, and there is no from-scratch control, so this does
+  not show that larger cuts cannot recover.
 - coco8 numbers are not comparable to COCO `val2017` numbers. coco8 has 4
   validation images and 17 instances, so it overstates accuracy for every model.
 - COCO `test2017` has no public labels and cannot be scored locally. Official
@@ -253,8 +265,6 @@ gaps, so the claims are not read as broader than the evidence.
 
 ## Open questions
 
-- How much of the original full-COCO accuracy does the fine-tuned model recover?
-  Requires running the unpruned `yolo26n.pt` on `val2017`.
 - Does distillation recover more than normal fine-tuning at C3k2 0.15?
 - How high can the internal ratio go before the minimum-zero guard skips too
   many targets, and where does the accuracy cliff sit on full COCO?

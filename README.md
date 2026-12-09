@@ -1,7 +1,7 @@
 # Structured pruning pipeline for Ultralytics YOLO models
 
-Removes filters from trained YOLO checkpoints to produce physically smaller,
-faster models with minimal accuracy loss.
+Removes filters from trained YOLO checkpoints to find redundant channels and
+study how accuracy recovers after fine-tuning.
 
 ## Installation
 
@@ -238,14 +238,18 @@ uv run modal volume get yolo-finetune \
 
 ### Fine-Tuning Results
 
-Full COCO `val2017` (5,000 images, 36,335 instances), same settings for both
-models:
+Full COCO `val2017` (5,000 images, 36,335 instances), same loader for all models:
 
 | model                         | P      | R      | mAP50  | mAP50-95 |
 |-------------------------------|--------|--------|--------|----------|
+| `yolo26n.pt` (unpruned)       | 0.6580 | 0.5161 | 0.5627 | 0.4024   |
 | `yolo26n_c3k2_pruned_015.pt`  | 0.5576 | 0.3876 | 0.4133 | 0.2596   |
 | `yolo26n_pruned_finetuned.pt` | 0.6543 | 0.5165 | 0.5565 | 0.3944   |
-| change                        | +0.0967| +0.1289| +0.1432 (+34.6%) | +0.1348 (+51.9%) |
+| change vs untuned             | +0.0967| +0.1289| +0.1432 (+34.6%) | +0.1348 (+51.9%) |
+
+Fine-tuning recovers 98.9% of the unpruned mAP50 (0.5565 vs 0.5627) and 98.0% of
+mAP50-95 (0.3944 vs 0.4024) on the same held-out split, so a small ~1 to 2%
+relative gap remains.
 
 Epoch progression on `val2017` (best checkpoint at epoch 23):
 
