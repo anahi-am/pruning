@@ -1,0 +1,33 @@
+{
+  "repository": "Anahia/yolo26n-onnx",
+  "revision": "54359414da99359d66b4ab84683c6597d6bd1e76",
+  "models": [
+    {
+      "id": "unpruned",
+      "label": "Unpruned",
+      "url": "https://huggingface.co/Anahia/yolo26n-onnx/resolve/54359414da99359d66b4ab84683c6597d6bd1e76/unpruned.onnx",
+      "params": 2572280,
+      "fusedParams": 2408932,
+      "gflops": 5.5,
+      "sizeBytes": 9930306
+    },
+    {
+      "id": "pruned-untuned",
+      "label": "Pruned \u00b7 untuned",
+      "url": "https://huggingface.co/Anahia/yolo26n-onnx/resolve/54359414da99359d66b4ab84683c6597d6bd1e76/pruned-untuned.onnx",
+      "params": 2514276,
+      "fusedParams": 2350986,
+      "gflops": 5.4,
+      "sizeBytes": 9698512
+    },
+    {
+      "id": "pruned-finetuned",
+      "label": "Pruned \u00b7 fine-tuned",
+      "url": "https://huggingface.co/Anahia/yolo26n-onnx/resolve/54359414da99359d66b4ab84683c6597d6bd1e76/pruned-finetuned.onnx",
+      "params": 2514276,
+      "fusedParams": 2350986,
+      "gflops": 5.4,
+      "sizeBytes": 9698483
+    }
+  ]
+}
