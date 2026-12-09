@@ -226,6 +226,8 @@ notebooks/
 
 # Model checkpoints
 *.pt
+demo/public/models/*.onnx
+demo/export/weights/
 
 # uv virtual environment (uv.lock and pyproject.toml stay tracked)
 .venv/
