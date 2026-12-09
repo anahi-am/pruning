@@ -26,16 +26,20 @@ The earlier 0.05 gate had 9 active and 4 skipped targets, 2,554,970 parameters
 (0.67% reduction), and untuned coco8 mAP50 0.9261. It was too small a change to
 justify a full training run.
 
+## Status
+
+The 0.15 recoverability gate passed: the 5-epoch val2017 smoke (train=val) scored
+mAP50 0.5567 and mAP50-95 0.3850, and the full 30-epoch Modal run on held-out
+val2017 then reached mAP50 0.5565 and mAP50-95 0.3944, up from 0.4133 and 0.2596
+untuned. See docs/metrics.md for the full protocol and epoch curve.
+
 ## Next step
 
-Run the 5-epoch val2017 smoke fine-tune on the C3k2 0.15 artifact with
-`src/fine_tuning_smoke.py`. This is the recoverability gate before any full COCO
-run.
-
-- If recovery is healthy, compare normal fine tuning with distillation.
-- If recovery fails, diagnose which targets are sensitive before changing the
-  pruning scope.
-- Do not run a full COCO C3k2 run until the smoke result passes.
+- Compare normal fine-tuning with distillation on the 0.15 artifact.
+- If distillation does not help, run a full COCO internal ratio sweep (0.05,
+  0.10, 0.15, 0.20) to rank operating points on held-out data.
+- Do not claim an Ångström-class model until a pruned model both reduces size
+  meaningfully and recovers accuracy on held-out COCO val.
 
 The 0.15 boundary run remains a reference baseline, not the primary path.
 

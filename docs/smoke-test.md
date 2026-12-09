@@ -16,7 +16,7 @@ The HuggingFace artifact used for the original smoke test was correct: it is byt
 
 Both fine-tuning scripts now pull the C3k2 Stage A artifact, `yolo26n_c3k2_pruned_015.pt`, from `Anahia/yolo26n_pruned`. It has 2,514,276 unfused parameters, a 2.25% reduction, and SHA256 `2b8916e7…625e`. Untuned coco8 mAP50 is 0.7881 and mAP50-95 is 0.5494. Coco8 has only 4 validation images and 17 instances, so this is a sanity check, not a generalization result.
 
-`src/fine_tuning_smoke.py` writes `/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt` and runs 10 epochs. `src/fine_tuning.py` keeps the 30-epoch Kaggle plan in 10-epoch sessions. The earlier boundary 0.15 smoke result below remains a reference baseline.
+`src/fine_tuning_smoke.py` writes `/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt` and runs 10 epochs. `src/fine_tuning.py` runs the 30-epoch Modal plan as a single detached job. The full run started as a Kaggle script, but Kaggle required the browser to stay open for the whole training session, so it moved to Modal for more reliable training. The earlier boundary 0.15 smoke result below remains a reference baseline.
 
 ## 0.15 smoke result
 
@@ -40,7 +40,7 @@ run uses held-out val2017.
 
 There is no tracked `.ipynb`; `src/fine_tuning_smoke.py` is the source of truth. Before rerunning, replace the Colab notebook cells with the current file. The current file uses `DetectionTrainer` and assigns `trainer.model = model.model`; it does not call `model.train(...)`. Its output path is `/content/yolo26n_c3k2_pruned_015_smoke_finetuned.pt`.
 
-More epochs will not help until the rebuild is bypassed.
+The rebuild is bypassed in the current scripts, so extra epochs now train the pruned model.
 
 ## Historical smoke test results (uniform artifact, before bypass)
 

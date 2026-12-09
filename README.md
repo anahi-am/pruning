@@ -145,7 +145,9 @@ pruning/
 ├── docs/
 │   ├── project-direction.md  # Use cases and model goals
 │   ├── pruning-decisions.md  # Pruning ratio and scoring decisions
+│   ├── metrics.md            # Pruning and fine-tuning benchmark results
 │   └── smoke-test.md         # Fine-tuning smoke test report and plan
+├── demo/                     # Prune Lens browser demo (see demo/README.md)
 ├── pyproject.toml
 └── README.md
 ```
@@ -154,6 +156,14 @@ pruning/
 
 See docs/metrics.md for pruning and fine-tuning results, and
 docs/pruning-decisions.md for the pruning ratio decision log
+
+## Interactive Demo
+
+`demo/` contains Prune Lens, a browser demo that runs an uploaded video through
+the unpruned, pruned, and pruned fine-tuned models with ONNX Runtime Web
+(WebGPU with a WASM fallback) and shows detections and stats side by side. The
+video stays on the device. See [demo/README.md](demo/README.md) for development,
+testing, model export, and Vercel deployment.
 
 ## Reproducing Results
 
@@ -171,6 +181,10 @@ No manual uploads required.
 `src/fine_tuning.py` fine-tunes the pruned checkpoint on the full COCO
 `train2017` split (118k images) and evaluates on the full `val2017` split
 (5,000 images) on a Modal L4 GPU.
+
+The full run started as a Kaggle script, but Kaggle needed the browser to stay
+open for the whole training session, so it moved to a detached Modal job for
+more reliable training.
 
 One-time setup:
 

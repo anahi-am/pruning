@@ -1,7 +1,10 @@
 # %% [markdown]
 # # Fine-Tuning Smoke Test — COCO val2017 (5k images)
 # Run this notebook in Colab with a GPU runtime.
-# Purpose: validate the training loop end-to-end before the full Kaggle run.
+# Purpose: validate the training loop end-to-end before the full run. The full
+# run started as a Kaggle script, but Kaggle needed the browser to stay open for
+# the whole training session, so it was moved to a detached Modal job for more
+# reliable training.
 # A few epochs on 5k images gives meaningful recovery signal in ~25 minutes.
 
 # %%

@@ -47,7 +47,7 @@ Current artifact, same filename `yolo26n_pruned.pt`:
 
 The 0.10 depth configuration remains the safer fallback (4.83%, mAP50 0.4529). At ratio=0.30 recovery requires significantly more epochs and may not reach original accuracy on a nano model.
 
-`DEFAULT_LAYER_RATIOS` remains `depth`. A warning is emitted when effective parameter reduction exceeds 5%; the default 0.15 run now triggers it, so fine-tuning is expected. The pipeline does not perform fine-tuning itself; that is handled by the separate Kaggle notebook.
+`DEFAULT_LAYER_RATIOS` remains `depth`. A warning is emitted when effective parameter reduction exceeds 5%; the default 0.15 run now triggers it, so fine-tuning is expected. The pipeline does not perform fine-tuning itself; that is handled by the separate Modal run. The full training started as a Kaggle script, but Kaggle needed the browser kept open for the whole session, so it moved to a detached Modal job for more reliable training.
 
 ## Scoring methods
 
@@ -189,7 +189,7 @@ artifact. It must run before any full COCO run.
 
 ## Next decision: establish the 0.15 held-out baseline first
 
-Run the full Kaggle fine-tune on the 0.15 artifact before adding more pruning
+Run the full Modal fine-tune on the 0.15 artifact before adding more pruning
 variables. The run uses 30 epochs across 10-epoch sessions, `close_mosaic=7`,
 `patience=15`, explicit `AdamW` with `lr0=1e-4` and `warmup_epochs=1`, and
 held-out val2017. This establishes a clean

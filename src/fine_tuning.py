@@ -2,6 +2,10 @@
 # # Fine-Tuning the Pruned YOLO Model on Full COCO with Modal
 # Run this as a Modal app with a GPU: `uv run modal run --detach src/fine_tuning.py`.
 #
+# This replaces the earlier Kaggle script. Kaggle required the browser to stay
+# open for the whole training session, so the Modal job runs detached for more
+# reliable training.
+#
 # The workflow:
 # 1. create the Modal secret `huggingface` containing an HF_TOKEN
 # 2. download COCO once into the `/work` volume and build the YOLO layout
@@ -562,9 +566,7 @@ image = (
     )
 )
 
-volume = modal.Volume.from_name(
-    MODAL_VOLUME_NAME, create_if_missing=True, version=2
-)
+volume = modal.Volume.from_name(MODAL_VOLUME_NAME, create_if_missing=True, version=2)
 
 
 @app.function(
