@@ -228,6 +228,7 @@ notebooks/
 *.pt
 demo/public/models/*.onnx
 demo/export/weights/
+demo/export/fixtures/
 
 # uv virtual environment (uv.lock and pyproject.toml stay tracked)
 .venv/

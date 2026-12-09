@@ -1,28 +1,57 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Dropzone } from './components/Dropzone'
 import { ModelCard } from './components/ModelCard'
+import { ResultPanel } from './components/ResultPanel'
 import { loadManifest } from './data'
-import type { Manifest } from './types'
+import { loadImage, runModel, type InferenceResult } from './inference'
+import type { Manifest, ModelInfo } from './types'
 
-interface Preview {
-  url: string
-  name: string
-}
+type StatusMap = Record<string, { pending: boolean; error?: string }>
 
 export default function App() {
   const [manifest, setManifest] = useState<Manifest | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [manifestError, setManifestError] = useState<string | null>(null)
+  const [image, setImage] = useState<HTMLImageElement | null>(null)
+  const [fileName, setFileName] = useState<string | null>(null)
+  const [results, setResults] = useState<Record<string, InferenceResult>>({})
+  const [status, setStatus] = useState<StatusMap>({})
 
   useEffect(() => {
-    loadManifest().then(setManifest).catch((cause: unknown) => setError(String(cause)))
+    loadManifest()
+      .then(setManifest)
+      .catch((cause: unknown) => setManifestError(String(cause)))
   }, [])
 
-  const handleFile = (file: File) => {
-    setPreview((previous) => {
-      if (previous) URL.revokeObjectURL(previous.url)
-      return { url: URL.createObjectURL(file), name: file.name }
-    })
+  const runAll = useCallback(async (target: HTMLImageElement, models: ModelInfo[]) => {
+    setResults({})
+    setStatus(Object.fromEntries(models.map((model) => [model.id, { pending: true }])))
+    await Promise.all(
+      models.map(async (model) => {
+        try {
+          const result = await runModel(model.url, target)
+          setResults((previous) => ({ ...previous, [model.id]: result }))
+          setStatus((previous) => ({ ...previous, [model.id]: { pending: false } }))
+        } catch (cause) {
+          setStatus((previous) => ({
+            ...previous,
+            [model.id]: { pending: false, error: String(cause) },
+          }))
+        }
+      }),
+    )
+  }, [])
+
+  useEffect(() => {
+    if (image && manifest) void runAll(image, manifest.models)
+  }, [image, manifest, runAll])
+
+  const showImage = async (source: string | File, name: string) => {
+    setFileName(name)
+    try {
+      setImage(await loadImage(source))
+    } catch (cause) {
+      setFileName(`Failed to load image: ${String(cause)}`)
+    }
   }
 
   return (
@@ -37,20 +66,39 @@ export default function App() {
       </header>
 
       <section className="models" aria-label="Models">
-        {error && <p className="status error">{error}</p>}
-        {!manifest && !error && <p className="status">Loading manifest…</p>}
+        {manifestError && <p className="status error">{manifestError}</p>}
+        {!manifest && !manifestError && <p className="status">Loading manifest…</p>}
         {manifest?.models.map((model) => <ModelCard key={model.id} model={model} />)}
       </section>
 
       <section className="image-section" aria-label="Image">
-        <Dropzone onFile={handleFile} />
-        {preview && (
-          <figure className="preview">
-            <img src={preview.url} alt={preview.name} />
-            <figcaption>{preview.name}</figcaption>
-          </figure>
-        )}
+        <div className="upload-row">
+          <Dropzone onFile={(file) => void showImage(file, file.name)} />
+          <button
+            type="button"
+            className="sample-button"
+            onClick={() => void showImage(`${import.meta.env.BASE_URL}sample.jpg`, 'bus.jpg (sample)')}
+          >
+            Try the sample image
+          </button>
+        </div>
+        {fileName && <p className="status">{fileName}</p>}
       </section>
+
+      {image && manifest && (
+        <section className="results" aria-label="Detections">
+          {manifest.models.map((model) => (
+            <ResultPanel
+              key={model.id}
+              model={model}
+              image={image}
+              result={results[model.id]}
+              pending={status[model.id]?.pending ?? false}
+              error={status[model.id]?.error}
+            />
+          ))}
+        </section>
+      )}
 
       <footer className="app-footer">
         {manifest ? (

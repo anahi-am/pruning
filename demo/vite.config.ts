@@ -5,4 +5,11 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   base: './',
   plugins: [react()],
+  resolve: {
+    // Load the wasm from public/ort (served at runtime) instead of bundling it
+    conditions: ['onnxruntime-web-use-extern-wasm'],
+  },
+  optimizeDeps: {
+    exclude: ['onnxruntime-web'],
+  },
 })
