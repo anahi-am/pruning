@@ -5,7 +5,6 @@ import { extname, join, normalize } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const DIST = join(import.meta.dirname, '..', 'dist')
-const EXPECTED = { Unpruned: 5, 'Pruned · untuned': 4, 'Pruned · fine-tuned': 5 }
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -46,7 +45,7 @@ console.log(`serving dist at http://localhost:${port}/`)
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 const page = await browser.newPage()
-page.setDefaultTimeout(90_000)
+page.setDefaultTimeout(30_000)
 
 const errors = []
 page.on('console', (message) => {
@@ -59,43 +58,36 @@ page.on('pageerror', (cause) => {
   console.log(`[pageerror] ${cause}`)
   errors.push(String(cause))
 })
-await page.addInitScript(() => {
-  Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true })
-})
+
+const checks = []
+const check = (name, ok) => {
+  checks.push({ name, ok })
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`)
+}
 
 try {
   await page.goto(`http://localhost:${port}/`, { waitUntil: 'networkidle' })
-  await page.getByRole('button', { name: /sample image/i }).click()
 
-  const deadline = Date.now() + 90_000
-  let state
-  while (Date.now() < deadline) {
-    state = await page.evaluate(() => ({
-      rows: [...document.querySelectorAll('.result')].map((element) => {
-        const badge = [...element.querySelectorAll('.badge')]
-          .map((node) => node.textContent ?? '')
-          .find((text) => /dets/.test(text))
-        const match = badge?.match(/(\d+) dets/)
-        return {
-          title: element.querySelector('h3')?.textContent ?? '',
-          badge: badge ?? '',
-          count: match ? Number(match[1]) : null,
-          error: element.querySelector('.result-error')?.textContent ?? '',
-        }
-      }),
-      statuses: [...document.querySelectorAll('.status')].map((element) => element.textContent ?? ''),
-    }))
-    const settled = state.rows.length >= 3 && state.rows.every((row) => row.count !== null || row.error)
-    if (settled) break
-    await page.waitForTimeout(1000)
-  }
+  check('title is Prune Lens', (await page.locator('h1').innerText()) === 'Prune Lens')
+  check(
+    'subtitle mentions pruning',
+    /structured pruning and fine-tuning/.test(await page.locator('.subtitle').innerText()),
+  )
+  check(
+    'drop area invites a video',
+    await page.getByText('Drop a video or browse files').isVisible(),
+  )
+  check('upload button present', await page.getByRole('button', { name: 'Upload video' }).isVisible())
+  check(
+    'constraint text present',
+    await page.getByText('Video stays on your device', { exact: false }).isVisible(),
+  )
+  check('no manifest error banner', (await page.locator('.error-banner').count()) === 0)
+  check('results hidden before upload', (await page.locator('.results').count()) === 0)
+  check('no console errors', errors.length === 0)
 
-  for (const row of state.rows) console.log(`${row.title}: ${row.badge}${row.error ? ` ERROR ${row.error}` : ''}`)
-  const ok =
-    state.rows.length === 3 &&
-    state.rows.every((row) => !row.error && row.count === EXPECTED[row.title]) &&
-    errors.length === 0
-  console.log(ok ? 'PASS' : 'FAIL', JSON.stringify(state.rows.map((row) => row.count)), 'expected', JSON.stringify(EXPECTED))
+  const ok = checks.every((entry) => entry.ok)
+  console.log(ok ? 'PASS suite' : 'FAIL suite')
   process.exitCode = ok ? 0 : 1
 } finally {
   await browser.close()

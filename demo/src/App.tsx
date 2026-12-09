@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Dropzone } from './components/Dropzone'
-import { ModelCard } from './components/ModelCard'
-import { ResultPanel } from './components/ResultPanel'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ControlsBar } from './components/ControlsBar'
+import { InputCard } from './components/InputCard'
+import { ResultCard } from './components/ResultCard'
 import { loadManifest } from './data'
-import { loadImage, runModel, type InferenceResult } from './inference'
-import type { Manifest, ModelInfo } from './types'
-
-type StatusMap = Record<string, { pending: boolean; error?: string }>
+import type { Manifest } from './types'
+import { usePruneLens } from './usePruneLens'
 
 export default function App() {
   const [manifest, setManifest] = useState<Manifest | null>(null)
   const [manifestError, setManifestError] = useState<string | null>(null)
-  const [image, setImage] = useState<HTMLImageElement | null>(null)
+  const [videoUrl, setVideoUrl] = useState<string | null>(null)
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
   const [fileName, setFileName] = useState<string | null>(null)
-  const [results, setResults] = useState<Record<string, InferenceResult>>({})
-  const [status, setStatus] = useState<StatusMap>({})
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [videoReady, setVideoReady] = useState(false)
+  const [runId, setRunId] = useState(0)
+  const urlRef = useRef<string | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const bindVideo = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node
+    setVideoEl(node)
+  }, [])
 
   useEffect(() => {
     loadManifest()
@@ -22,94 +29,92 @@ export default function App() {
       .catch((cause: unknown) => setManifestError(String(cause)))
   }, [])
 
-  const runAll = useCallback(async (target: HTMLImageElement, models: ModelInfo[]) => {
-    setResults({})
-    setStatus(Object.fromEntries(models.map((model) => [model.id, { pending: true }])))
-    await Promise.all(
-      models.map(async (model) => {
-        try {
-          const result = await runModel(model.url, target)
-          setResults((previous) => ({ ...previous, [model.id]: result }))
-          setStatus((previous) => ({ ...previous, [model.id]: { pending: false } }))
-        } catch (cause) {
-          setStatus((previous) => ({
-            ...previous,
-            [model.id]: { pending: false, error: String(cause) },
-          }))
-        }
-      }),
-    )
-  }, [])
+  useEffect(
+    () => () => {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current)
+    },
+    [],
+  )
 
-  useEffect(() => {
-    if (image && manifest) void runAll(image, manifest.models)
-  }, [image, manifest, runAll])
-
-  const showImage = async (source: string | File, name: string) => {
-    setFileName(name)
-    try {
-      setImage(await loadImage(source))
-    } catch (cause) {
-      setFileName(`Failed to load image: ${String(cause)}`)
-    }
+  const onFile = (file: File) => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current)
+    const url = URL.createObjectURL(file)
+    urlRef.current = url
+    setFileError(null)
+    setVideoReady(false)
+    setVideoUrl(url)
+    setFileName(file.name)
+    setRunId((value) => value + 1)
   }
+
+  const lens = usePruneLens(videoEl, manifest, videoReady, runId)
+  const ready = lens.samples.length > 0
+  const showResults = videoUrl !== null && manifest !== null
 
   return (
     <main className="app">
-      <header className="app-header">
-        <p className="eyebrow">YOLO26n · structured pruning</p>
-        <h1>Unpruned vs pruned vs fine-tuned</h1>
-        <p className="subtitle">
-          One image, three models, detections drawn side by side. Inference runs entirely in your
-          browser with ONNX Runtime Web.
-        </p>
+      <header className="surface hero">
+        <h1>Prune Lens</h1>
+        <p className="subtitle">YOLO26n before and after structured pruning and fine-tuning</p>
       </header>
 
-      <section className="models" aria-label="Models">
-        {manifestError && <p className="status error">{manifestError}</p>}
-        {!manifest && !manifestError && <p className="status">Loading manifest…</p>}
-        {manifest?.models.map((model) => <ModelCard key={model.id} model={model} />)}
-      </section>
+      {manifestError && <p className="surface error-banner">{manifestError}</p>}
 
-      <section className="image-section" aria-label="Image">
-        <div className="upload-row">
-          <Dropzone onFile={(file) => void showImage(file, file.name)} />
-          <button
-            type="button"
-            className="sample-button"
-            onClick={() => void showImage(`${import.meta.env.BASE_URL}sample.jpg`, 'bus.jpg (sample)')}
-          >
-            Try the sample image
-          </button>
-        </div>
-        {fileName && <p className="status">{fileName}</p>}
-      </section>
+      <InputCard fileName={fileName} onFile={onFile} onError={setFileError} />
+      {fileError && <p className="error-text">{fileError}</p>}
 
-      {image && manifest && (
-        <section className="results" aria-label="Detections">
-          {manifest.models.map((model) => (
-            <ResultPanel
-              key={model.id}
-              model={model}
-              image={image}
-              result={results[model.id]}
-              pending={status[model.id]?.pending ?? false}
-              error={status[model.id]?.error}
-            />
-          ))}
-        </section>
+      {videoUrl && (
+        <video
+          ref={bindVideo}
+          className="source-video"
+          src={videoUrl}
+          muted
+          playsInline
+          preload="auto"
+          onLoadedData={() => setVideoReady(true)}
+          onError={() => setFileError('Could not load this video')}
+        />
       )}
 
-      <footer className="app-footer">
-        {manifest ? (
-          <span>
-            {manifest.models.length} models pinned to {manifest.repository} @{' '}
-            <code>{manifest.revision.slice(0, 7)}</code>
-          </span>
-        ) : (
-          <span>Manifest pending</span>
-        )}
-      </footer>
+      {showResults && manifest && (
+        <>
+          <ControlsBar
+            video={videoEl}
+            ready={ready}
+            conf={lens.conf}
+            onConf={lens.setConf}
+            iou={lens.iou}
+            onIou={lens.setIou}
+            showDiff={lens.showDiff}
+            onShowDiff={lens.setShowDiff}
+            onSeek={(time) => {
+              const video = videoRef.current
+              if (video) video.currentTime = time
+            }}
+          />
+          <section className="results" aria-label="Results">
+            <div className="results-head">
+              <h2>Results</h2>
+              <p>Three models, same frames.</p>
+            </div>
+            {manifest.models.map((model) => (
+              <ResultCard
+                key={model.id}
+                model={model}
+                video={videoEl}
+                samples={lens.samples}
+                conf={lens.conf}
+                iou={lens.iou}
+                status={lens.status[model.id] ?? 'waiting'}
+                error={lens.errors[model.id]}
+                progress={lens.progress}
+                stats={lens.stats[model.id]}
+                showDiff={lens.showDiff}
+              />
+            ))}
+          </section>
+        </>
+      )}
     </main>
   )
 }

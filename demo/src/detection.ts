@@ -2,6 +2,7 @@ export const MODEL_INPUT = 640
 export const NUM_CLASSES = 80
 export const DEFAULT_CONF = 0.25
 export const DEFAULT_IOU = 0.45
+export const CANDIDATE_FLOOR = 0.02
 
 export interface Letterbox {
   ratio: number
@@ -33,7 +34,7 @@ export function letterbox(sourceWidth: number, sourceHeight: number, size = MODE
   }
 }
 
-function iou(a: Detection, b: Detection): number {
+export function boxIou(a: Detection, b: Detection): number {
   const x1 = Math.max(a.x1, b.x1)
   const y1 = Math.max(a.y1, b.y1)
   const x2 = Math.min(a.x2, b.x2)
@@ -57,18 +58,17 @@ export function nms(detections: Detection[], threshold: number): Detection[] {
       const best = list.shift() as Detection
       kept.push(best)
       for (let i = list.length - 1; i >= 0; i -= 1) {
-        if (iou(best, list[i]) > threshold) list.splice(i, 1)
+        if (boxIou(best, list[i]) > threshold) list.splice(i, 1)
       }
     }
   }
   return kept.sort((a, b) => b.score - a.score)
 }
 
-export function decodeOutput(
+export function decodeCandidates(
   output: Float32Array,
   box: Letterbox,
-  conf = DEFAULT_CONF,
-  iouThreshold = DEFAULT_IOU,
+  floor = CANDIDATE_FLOOR,
 ): Detection[] {
   const stride = output.length / (4 + NUM_CLASSES)
   const candidates: Detection[] = []
@@ -82,7 +82,7 @@ export function decodeOutput(
         classId = cls
       }
     }
-    if (score < conf) continue
+    if (score < floor) continue
     const cx = output[anchor]
     const cy = output[stride + anchor]
     const w = output[2 * stride + anchor]
@@ -96,5 +96,25 @@ export function decodeOutput(
       classId,
     })
   }
-  return nms(candidates, iouThreshold)
+  return candidates
+}
+
+export function applyDetections(
+  candidates: Detection[],
+  conf = DEFAULT_CONF,
+  iouThreshold = DEFAULT_IOU,
+): Detection[] {
+  return nms(
+    candidates.filter((detection) => detection.score >= conf),
+    iouThreshold,
+  )
+}
+
+export function decodeOutput(
+  output: Float32Array,
+  box: Letterbox,
+  conf = DEFAULT_CONF,
+  iouThreshold = DEFAULT_IOU,
+): Detection[] {
+  return applyDetections(decodeCandidates(output, box, conf), conf, iouThreshold)
 }
